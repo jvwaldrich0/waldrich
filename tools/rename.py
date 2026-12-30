@@ -60,7 +60,49 @@ def build_rules(apps):
 
 
 RULES = build_rules(APPS)
-PO_KINDS = {"prose", "derived"}
+PO_KINDS = {"prose", "derived", "dock-id", "dock-config", "dock-ident", "dock-screen"}
+
+
+# --extra dock: better-dock -> waldrich-dock. The upstream latte/Latte names stay.
+# Order matters: ids, then the config folder (`waldrich-dock`, which wins over the
+# `waldrichdock` identifier rule), then identifiers, then the display name.
+# "Better Dock" is "Dock" on screen and "Waldrich Dock" in prose files (DOCK_PROSE).
+DOCK_RULES = [
+    ("dock-id", _compile(r"lu\.waldrich\.BetterDock"), "lu.waldrich.Dock"),
+    ("dock-id", _compile(r"lu\.waldrich\.betterdock"), "lu.waldrich.dock"),
+    ("dock-id", _compile(r"lu/waldrich/betterdock"), "lu/waldrich/dock"),
+    ("dock-config", _compile(r"betterdockrc"), "waldrich-dockrc"),
+    ("dock-config", _compile(r"\.config/betterdock(?![A-Za-z0-9_-])"), ".config/waldrich-dock"),
+    ("dock-config", _compile(r'QStringLiteral\("/betterdock"\)'), 'QStringLiteral("/waldrich-dock")'),
+    ("dock-config", _compile(r'(?<=")(/?)betterdock(?=/(?:templates|dummy|My |\.multiple)|/")'),
+     r"\1waldrich-dock"),
+    ("dock-config", _compile(r'((?:mkdir|mkpath|entry|standardPathsFor)\(QStringLiteral\(")betterdock(")'),
+     r"\1waldrich-dock\2"),
+    ("dock-ident", _compile(r"better-dock"), "waldrich-dock"),
+    ("dock-ident", _compile(r"betterdock"), "waldrichdock"),
+    ("dock-ident", _compile(r"BetterDock"), "WaldrichDock"),
+    ("dock-screen", _compile(r"Better Dock"), "Dock"),
+    ("dock-prose", _compile(r"Better Dock"), "Waldrich Dock"),
+]
+DOCK_PROSE = re.compile(r"(\.(md|svg|spec)|(^|/)(dep5|AUTHORS[^/]*))$")
+EXTRAS = {"dock": DOCK_RULES}
+
+
+def rules_with_extra(names):
+    rules = list(RULES)
+    for n in names:
+        if n not in EXTRAS:
+            raise SystemExit(f"error: unknown --extra {n!r} (known: {', '.join(sorted(EXTRAS))})")
+        rules += EXTRAS[n]
+    return rules
+
+
+def _kinds_for(rel, rules):
+    """Kinds to apply to this file. Only the dock rule set is path scoped."""
+    if rules is None or not any(k in ("dock-screen", "dock-prose") for k, _, _ in rules):
+        return None
+    skip = "dock-screen" if DOCK_PROSE.search(rel) else "dock-prose"
+    return {k for k, _, _ in rules} - {skip}
 
 
 def _rules_for(apps, rules):
@@ -97,7 +139,7 @@ def rewrite_content(rel, data, apps, rules=None):
         return None
     text = data.decode("utf-8", errors="surrogateescape")
     new = _rename_po(text, apps, rules) if rel.endswith((".po", ".pot")) \
-        else rename_text(text, apps, rules)
+        else rename_text(text, apps, rules, _kinds_for(rel, rules))
     if new == text:
         return None
     return new.encode("utf-8", errors="surrogateescape")
@@ -168,8 +210,11 @@ def main(argv=None):
     ap.add_argument("repo")
     ap.add_argument("--dry-run", action="store_true",
                     help="print what would change, change nothing")
+    ap.add_argument("--extra", action="append", default=[], metavar="SET",
+                    help="also apply an extra rule set (dock)")
     args = ap.parse_args(argv)
-    run(os.path.abspath(args.repo), dry_run=args.dry_run)
+    rules = rules_with_extra(args.extra) if args.extra else None
+    run(os.path.abspath(args.repo), dry_run=args.dry_run, rules=rules)
     return 0
 
 

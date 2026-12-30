@@ -128,3 +128,115 @@ def test_cli_applies(tmp_path):
         '"waldrich-firewall-back"\n')
     assert (repo / "build-x/gen.txt").read_text() == "vitro-firewall\n"
     assert (repo / "bin.dat").read_bytes() == b"vitro-firewall\x00\x01"
+
+
+# ---- --extra dock -----------------------------------------------------------
+
+def _dock(text):
+    return rename_text(text, APPS, rules=rename.rules_with_extra(["dock"]))
+
+
+def test_dock_ids():
+    assert _dock("lu.waldrich.BetterDock") == "lu.waldrich.Dock"
+    assert _dock("lu.waldrich.betterdock") == "lu.waldrich.dock"
+    assert _dock("lu.waldrich.betterdock.plasma") == "lu.waldrich.dock.plasma"
+    assert _dock("lu.waldrich.betterdock.desktop") == "lu.waldrich.dock.desktop"
+    assert _dock("usr/lib64/qt6/qml/lu/waldrich/betterdock/core") == "usr/lib64/qt6/qml/lu/waldrich/dock/core"
+    assert _dock("QStringLiteral(\"/BetterDock\")") == "QStringLiteral(\"/WaldrichDock\")"
+    assert _dock("BetterDock/Indicator") == "WaldrichDock/Indicator"
+
+
+def test_dock_identifiers():
+    assert _dock("better-dock") == "waldrich-dock"
+    assert _dock("https://github.com/jvwaldrich0/better-dock.git") == "https://github.com/jvwaldrich0/waldrich-dock.git"
+    assert _dock("betterdock") == "waldrichdock"
+    assert _dock("betterdock-app_SRCS betterdock-objs") == "waldrichdock-app_SRCS waldrichdock-objs"
+    assert _dock("share/betterdock/indicators") == "share/waldrichdock/indicators"
+    assert _dock("plasma_containmentactions_betterdockcontextmenu") == "plasma_containmentactions_waldrichdockcontextmenu"
+    assert _dock('qmlRegisterAnonymousType<QScreen>("betterdock", 1)') == 'qmlRegisterAnonymousType<QScreen>("waldrichdock", 1)'
+
+
+def test_dock_config_folder_is_waldrich_dock():
+    # the spec's config folder wins over the `waldrichdock` identifier rule
+    assert _dock("~/.config/betterdockrc") == "~/.config/waldrich-dockrc"
+    assert _dock("~/.config/betterdock/layouts") == "~/.config/waldrich-dock/layouts"
+    assert _dock('configPath() + QStringLiteral("/betterdock")') == 'configPath() + QStringLiteral("/waldrich-dock")'
+    assert _dock('configPath() + QStringLiteral("/betterdockrc")') == 'configPath() + QStringLiteral("/waldrich-dockrc")'
+    assert _dock('QStringLiteral("betterdock/templates/")') == 'QStringLiteral("waldrich-dock/templates/")'
+    assert _dock('QDir(p).mkdir(QStringLiteral("betterdock"))') == 'QDir(p).mkdir(QStringLiteral("waldrich-dock"))'
+    assert _dock('c + QStringLiteral("/betterdock/templates/")') == 'c + QStringLiteral("/waldrich-dock/templates/")'
+    # data and cache folders and the app name are not the config folder
+    assert _dock('QStringLiteral("/betterdock/indicators")') == 'QStringLiteral("/waldrichdock/indicators")'
+    assert _dock('setApplicationName(QStringLiteral("betterdock"))') == 'setApplicationName(QStringLiteral("waldrichdock"))'
+    assert _dock("/usr/share/betterdock/templates/x") == "/usr/share/waldrichdock/templates/x"
+
+
+def test_dock_names_on_screen_and_in_prose():
+    rules = rename.rules_with_extra(["dock"])
+    # on screen: the plain name
+    assert _dock('i18n("Quit Better Dock")') == 'i18n("Quit Dock")'
+    assert _dock("Name=Better Dock") == "Name=Dock"
+    # in prose files: "Waldrich Dock"
+    data = b"Better Dock picks it up. Open **Better Dock** from the menu.\n"
+    out = rename.rewrite_content("README.md", data, APPS, rules)
+    assert out == b"Waldrich Dock picks it up. Open **Waldrich Dock** from the menu.\n"
+    out = rename.rewrite_content("app/main.cpp", b'i18n("Better Dock")\n', APPS, rules)
+    assert out == b'i18n("Dock")\n'
+
+
+def test_dock_keeps_latte_names():
+    for s in ["Latte Dock", "lattedockrc", "Latte::Corona", "latte-imgdiff",
+              "KAboutData latte", "kglobalshortcutsrc"]:
+        assert _dock(s) == s
+
+
+def test_dock_po_files():
+    rules = rename.rules_with_extra(["dock"])
+    po = ('# Better Dock translators\n'
+          'msgid "Quit Better Dock"\n'
+          'msgstr "Beenden Better Dock"\n'
+          '"Project-Id-Version: betterdock\\n"\n')
+    out = rename.rewrite_content("po/de/betterdock.po", po.encode(), APPS, rules).decode()
+    assert out == ('# Better Dock translators\n'
+                   'msgid "Quit Dock"\n'
+                   'msgstr "Beenden Dock"\n'
+                   '"Project-Id-Version: waldrichdock\\n"\n')
+
+
+def test_dock_paths_renamed():
+    rules = rename.rules_with_extra(["dock"])
+    for old, new in [
+        ("app/betterdock-indicators.knsrc", "app/waldrichdock-indicators.knsrc"),
+        ("app/lu.waldrich.betterdock.desktop.cmake", "app/lu.waldrich.dock.desktop.cmake"),
+        ("app/dbus/lu.waldrich.BetterDock.xml", "app/dbus/lu.waldrich.Dock.xml"),
+        ("rpm/better-dock.spec", "rpm/waldrich-dock.spec"),
+        ("icons/16-apps-betterdock.svg", "icons/16-apps-waldrichdock.svg"),
+        ("po/de/betterdock_indicator_lu.waldrich.betterdock.default.po",
+         "po/de/waldrichdock_indicator_lu.waldrich.dock.default.po"),
+        ("indicators/lu.waldrich.betterdock.plasma/metadata.json",
+         "indicators/lu.waldrich.dock.plasma/metadata.json"),
+    ]:
+        assert rename_path(old, APPS, rules) == new
+
+
+def test_extra_unknown_is_rejected():
+    import pytest
+    with pytest.raises(SystemExit):
+        rename.rules_with_extra(["nope"])
+
+
+def test_cli_extra_dock(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "app").mkdir()
+    (repo / "app/betterdock.notifyrc").write_text("Name=Better Dock\n")
+    (repo / "README.md").write_text("Better Dock, based on Latte Dock\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "fixture")
+    r = subprocess.run([sys.executable, rename.__file__, str(repo), "--extra", "dock"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert (repo / "app/waldrichdock.notifyrc").read_text() == "Name=Dock\n"
+    assert (repo / "README.md").read_text() == "Waldrich Dock, based on Latte Dock\n"
+    assert "betterdock.notifyrc -> app/waldrichdock.notifyrc" in _git(repo, "status", "--porcelain")
