@@ -58,20 +58,35 @@ class HookTargetsTest(unittest.TestCase):
     def setUp(self):
         self.pairs = parse(os.path.join(HOOKS, "90-waldrich-rebuild.hook"))
 
+    def triggers(self):
+        blocks, cur = [], None
+        for k, v in self.pairs:
+            if k == "[":
+                cur = {} if v == "Trigger" else None
+                if cur is not None:
+                    blocks.append(cur)
+            elif cur is not None:
+                cur.setdefault(k, []).append(v)
+        return blocks
+
     def test_hook_targets(self):
-        self.assertEqual(values(self.pairs, "Type"), ["Path"])
-        self.assertEqual(values(self.pairs, "Target"), [
+        blocks = self.triggers()
+        self.assertEqual(len(blocks), 2)
+        by_type = {b["Type"][0]: b for b in blocks}
+        self.assertEqual(by_type["Path"]["Target"], [
             "usr/lib/libQt6*",
             "usr/lib/libKF6*",
             "usr/lib/libPlasma*",
             "usr/lib/libkwin*",
             "usr/lib/libLayerShellQt*",
         ])
+        self.assertEqual(by_type["Package"]["Target"],
+                         ["qt6-base", "kwin", "plasma-workspace", "kcoreaddons"])
+        for b in blocks:
+            self.assertEqual(sorted(b["Operation"]), ["Install", "Upgrade"])
         self.assertEqual(values(self.pairs, "When"), ["PostTransaction"])
         self.assertEqual(values(self.pairs, "Exec"),
                          ["/usr/local/libexec/waldrich/mark-rebuild"])
-        self.assertEqual(sorted(values(self.pairs, "Operation")),
-                         ["Install", "Upgrade"])
 
 
 class PaccacheHookTest(unittest.TestCase):

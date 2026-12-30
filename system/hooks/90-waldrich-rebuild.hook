@@ -8,6 +8,15 @@ Target = usr/lib/libPlasma*
 Target = usr/lib/libkwin*
 Target = usr/lib/libLayerShellQt*
 
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = qt6-base
+Target = kwin
+Target = plasma-workspace
+Target = kcoreaddons
+
 [Action]
 Description = Marking Waldrich for a rebuild...
 When = PostTransaction
