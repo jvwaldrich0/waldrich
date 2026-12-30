@@ -212,10 +212,21 @@ class BuildTest(unittest.TestCase):
         with Sandbox() as sb:
             stub_tools(sb)
             repo = make_repo(sb, ci_env="CI_PACKAGES='a* b'\n")
-            os.makedirs(os.path.join(sb.tmp, "g"))
-            r = sb.run(SCRIPT, repo, env=env_for())
+            # A file that matches the glob, in the directory the script runs from.
+            workdir = os.path.join(sb.tmp, "cwd")
+            os.makedirs(workdir)
+            write(os.path.join(workdir, "a1"), "")
+            r = sb.run(SCRIPT, repo, env=env_for(), cwd=workdir)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(sb.calls("pacman")[0][-2:], ["a*", "b"])
+
+    def test_summary_uses_name_from_env(self):
+        with Sandbox() as sb:
+            stub_tools(sb)
+            repo = make_repo(sb)
+            r = sb.run(SCRIPT, repo, env=env_for(WALDRICH_CI_NO_INSTALL="1", WALDRICH_CI_NAME="myrepo"))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("waldrich-ci: myrepo build OK", r.stdout)
 
     def test_configure_failure_prints_failed_line(self):
         with Sandbox() as sb:
