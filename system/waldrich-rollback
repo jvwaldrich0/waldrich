@@ -1,0 +1,328 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Return the installed packages (and optionally /etc) to a saved checkpoint.
+# Usage: waldrich-rollback [--list] [--etc] [<checkpoint-id>]
+set -euo pipefail
+
+ROOT="${WALDRICH_ROOT:-}"
+CHECKPOINTS="$ROOT/var/lib/waldrich/checkpoints"
+CACHE="$ROOT/var/cache/pacman/pkg"
+ARCHIVE="https://archive.archlinux.org/packages"
+
+die() {
+    echo "waldrich-rollback: $*" >&2
+    exit 1
+}
+
+usage() {
+    echo "Usage: waldrich-rollback [--list] [--etc] [<checkpoint-id>]"
+}
+
+# Checkpoint ids, newest first.
+list_ids() {
+    local d
+    local -a found=()
+    for d in "$CHECKPOINTS"/*/; do
+        d="${d%/}"
+        [ -r "$d/packages" ] && found+=("${d##*/}")
+    done
+    [ ${#found[@]} -gt 0 ] || return 0
+    printf '%s\n' "${found[@]}" | sort -r
+}
+
+# Read "name version" lines from a file or stdin into the named assoc array.
+declare -A SAVED=() NOW=()
+
+load_saved() {
+    local name ver
+    SAVED=()
+    while read -r name ver; do
+        [ -n "$name" ] && SAVED["$name"]="$ver"
+    done < "$1/packages"
+}
+
+load_now() {
+    local name ver
+    NOW=()
+    while read -r name ver; do
+        [ -n "$name" ] && NOW["$name"]="$ver"
+    done < <(pacman -Q)
+}
+
+# Number of packages whose state differs between SAVED and NOW.
+count_diff() {
+    local name n=0
+    for name in "${!SAVED[@]}"; do
+        [ "${NOW[$name]-}" = "${SAVED[$name]}" ] || n=$((n + 1))
+    done
+    for name in "${!NOW[@]}"; do
+        [ -n "${SAVED[$name]+x}" ] || n=$((n + 1))
+    done
+    echo "$n"
+}
+
+do_list() {
+    local id
+    local -a ids=()
+    while IFS= read -r id; do
+        ids+=("$id")
+    done < <(list_ids)
+    [ "${#ids[@]}" -gt 0 ] || die "No checkpoints found in $CHECKPOINTS"
+    load_now
+    for id in "${ids[@]}"; do
+        if [ -r "$CHECKPOINTS/$id/packages" ]; then
+            load_saved "$CHECKPOINTS/$id"
+            printf '%s  %s packages differ\n' "$id" "$(count_diff)"
+        fi
+    done
+}
+
+# Print the cache file for name+version if present.
+find_cached() {
+    local name="$1" ver="$2" arch
+    for arch in x86_64 any; do
+        if [ -e "$CACHE/$name-$ver-$arch.pkg.tar.zst" ]; then
+            echo "$CACHE/$name-$ver-$arch.pkg.tar.zst"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Architecture of any cached version of the package, else x86_64.
+guess_arch() {
+    local name="$1" f rest
+    for f in "$CACHE/$name"-*.pkg.tar.zst; do
+        [ -e "$f" ] || continue
+        rest="${f##*/}"
+        rest="${rest#"$name"-}"
+        if [[ "$rest" =~ ^[^-]+-[^-]+-(x86_64|any)\.pkg\.tar\.zst$ ]]; then
+            echo "${BASH_REMATCH[1]}"
+            return 0
+        fi
+    done
+    echo x86_64
+}
+
+archive_url() {
+    local name="$1" ver="$2" arch
+    arch="$(guess_arch "$name")"
+    printf '%s/%s/%s/%s-%s-%s.pkg.tar.zst\n' \
+        "$ARCHIVE" "${name:0:1}" "$name" "$name" "$ver" "$arch"
+}
+
+ask() {
+    local answer=""
+    printf '%s ' "$1"
+    read -r answer || true
+    case "$answer" in
+        y | Y | yes | Yes) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Files that differ between the checkpoint's /etc and the current one.
+etc_changes() {
+    local tmp="$1" f rel
+    while IFS= read -r -d '' f; do
+        rel="${f#"$tmp"/}"
+        if [ ! -e "$ROOT/$rel" ] && [ ! -L "$ROOT/$rel" ]; then
+            printf '%s\0' "$rel"
+        elif [ -L "$f" ] || [ -L "$ROOT/$rel" ]; then
+            [ "$(readlink "$f" 2>/dev/null)" = "$(readlink "$ROOT/$rel" 2>/dev/null)" ] || printf '%s\0' "$rel"
+        elif ! cmp -s "$f" "$ROOT/$rel"; then
+            printf '%s\0' "$rel"
+        fi
+    done < <(find "$tmp/etc" \( -type f -o -type l \) -print0)
+}
+
+# True if a directory between $ROOT/etc and the file is a symlink.
+symlinked_parent() {
+    local rel="$1" path="$ROOT/etc" part
+    local -a parts=()
+    IFS=/ read -r -a parts <<< "$(dirname "${rel#etc}")"
+    for part in "${parts[@]}"; do
+        [ -n "$part" ] || continue
+        path="$path/$part"
+        [ -L "$path" ] && return 0
+    done
+    return 1
+}
+
+restore_etc() {
+    local tmp="$1" rel dest old_umask rc=0
+    shift
+    old_umask="$(umask)"
+    umask 077
+    for rel in "$@"; do
+        dest="$ROOT/$rel"
+        if symlinked_parent "$rel"; then
+            echo "waldrich-rollback: skipped /$rel: a parent directory is a symlink" >&2
+            rc=1
+            continue
+        fi
+        if ! mkdir -p -- "$(dirname "$dest")"; then
+            echo "waldrich-rollback: skipped /$rel: cannot create its directory" >&2
+            rc=1
+            continue
+        fi
+        if [ -e "$dest" ] || [ -L "$dest" ]; then
+            if ! mv -T -- "$dest" "$dest.waldrich-rollback"; then
+                echo "waldrich-rollback: skipped /$rel: cannot back up the current file" >&2
+                rc=1
+                continue
+            fi
+        fi
+        if ! cp -a -- "$tmp/$rel" "$dest"; then
+            echo "waldrich-rollback: failed to restore /$rel" >&2
+            rc=1
+        fi
+    done
+    umask "$old_umask"
+    return "$rc"
+}
+
+main() {
+    local want_list=0 want_etc=0 id=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --list) want_list=1 ;;
+            --etc) want_etc=1 ;;
+            -h | --help) usage; exit 0 ;;
+            -*) usage >&2; exit 2 ;;
+            *) id="$1" ;;
+        esac
+        shift
+    done
+
+    if [ -z "$ROOT" ] && [ "$(id -u)" -ne 0 ]; then
+        die "run it with sudo"
+    fi
+
+    if [ "$want_list" -eq 1 ]; then
+        do_list
+        return 0
+    fi
+
+    if [ -z "$id" ]; then
+        id="$(list_ids | head -n 1)"
+        [ -n "$id" ] || die "No checkpoints found in $CHECKPOINTS"
+    fi
+    [[ "$id" =~ ^[0-9A-Za-z-]+$ ]] || die "bad checkpoint id: $id"
+    local dir="$CHECKPOINTS/$id"
+    [ -r "$dir/packages" ] || die "No such checkpoint: $id"
+
+    load_saved "$dir"
+    load_now
+
+    local name
+    local -a back=() reinstall=() remove=() files=() missing=() missing_names=()
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        if [ -z "${NOW[$name]+x}" ]; then
+            reinstall+=("$name")
+        elif [ "${NOW[$name]}" != "${SAVED[$name]}" ]; then
+            back+=("$name")
+        fi
+    done < <(printf '%s\n' "${!SAVED[@]}" | sort)
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        [ -n "${SAVED[$name]+x}" ] || remove+=("$name")
+    done < <(printf '%s\n' "${!NOW[@]}" | sort)
+
+    local etc_tmp="" cleanup_tmp=""
+    local -a etc_files=()
+    if [ "$want_etc" -eq 1 ]; then
+        etc_tmp="$(mktemp -d)"
+        cleanup_tmp="$etc_tmp"
+        # shellcheck disable=SC2064
+        trap "rm -rf -- '$cleanup_tmp'" EXIT
+        tar --zstd -C "$etc_tmp" -xf "$dir/etc.tar.zst" || die "cannot read $dir/etc.tar.zst"
+        while IFS= read -r -d '' name; do
+            etc_files+=("$name")
+        done < <(etc_changes "$etc_tmp")
+    fi
+
+    if [ ${#back[@]} -eq 0 ] && [ ${#reinstall[@]} -eq 0 ] &&
+        [ ${#remove[@]} -eq 0 ] && [ ${#etc_files[@]} -eq 0 ]; then
+        echo "Nothing to do: already matches checkpoint $id."
+        return 0
+    fi
+
+    echo "Checkpoint: $id"
+    if [ ${#back[@]} -gt 0 ]; then
+        echo "Back to saved version:"
+        for name in "${back[@]}"; do
+            echo "  $name ${NOW[$name]} -> ${SAVED[$name]}"
+        done
+    fi
+    if [ ${#reinstall[@]} -gt 0 ]; then
+        echo "Reinstall:"
+        for name in "${reinstall[@]}"; do
+            echo "  $name ${SAVED[$name]}"
+        done
+    fi
+    if [ ${#remove[@]} -gt 0 ]; then
+        echo "Remove:"
+        for name in "${remove[@]}"; do
+            echo "  $name ${NOW[$name]}"
+        done
+    fi
+    if [ ${#etc_files[@]} -gt 0 ]; then
+        echo "Restore in /etc (old files kept as .waldrich-rollback):"
+        for name in "${etc_files[@]}"; do
+            echo "  /$name"
+        done
+    fi
+
+    if ! ask "Go ahead? [y/N]"; then
+        echo "Nothing changed."
+        return 0
+    fi
+
+    local cached
+    for name in "${back[@]}" "${reinstall[@]}"; do
+        if cached="$(find_cached "$name" "${SAVED[$name]}")"; then
+            files+=("$cached")
+        else
+            missing+=("$name")
+        fi
+    done
+
+    if [ ${#missing[@]} -gt 0 ]; then
+        if ask "Fetch ${#missing[@]} missing packages from the Arch Linux Archive? [y/N]"; then
+            for name in "${missing[@]}"; do
+                files+=("$(archive_url "$name" "${SAVED[$name]}")")
+            done
+        else
+            for name in "${missing[@]}"; do
+                missing_names+=("  $name ${SAVED[$name]}")
+            done
+            echo "Not found:"
+            printf '%s\n' "${missing_names[@]}"
+        fi
+    fi
+
+    if [ ${#files[@]} -gt 0 ]; then
+        if ! pacman -U --noconfirm "${files[@]}"; then
+            echo "waldrich-rollback: FAILED: pacman -U did not finish; nothing else was changed" >&2
+            return 1
+        fi
+    fi
+    if [ ${#remove[@]} -gt 0 ]; then
+        if ! pacman -R --noconfirm "${remove[@]}"; then
+            echo "waldrich-rollback: FAILED: pacman -R did not finish; /etc was not restored" >&2
+            return 1
+        fi
+    fi
+    if [ ${#etc_files[@]} -gt 0 ]; then
+        if ! restore_etc "$etc_tmp" "${etc_files[@]}"; then
+            echo "waldrich-rollback: FAILED: some /etc files were not restored" >&2
+            return 1
+        fi
+        echo "Restored ${#etc_files[@]} files in /etc."
+    fi
+    echo "Done."
+}
+
+main "$@"
