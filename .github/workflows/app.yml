@@ -14,6 +14,6 @@ jobs:
         with:
           repository: jvwaldrich0/waldrich
           path: .waldrich-ci
-          ref: ${{ github.job_workflow_sha }}
+          ref: ci
       - name: Build and test
         run: bash .waldrich-ci/ci/build.sh "$GITHUB_WORKSPACE"
