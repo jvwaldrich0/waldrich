@@ -1,0 +1,40 @@
+# Waldrich: roadmap
+
+Waldrich is a distribution built on Arch Linux and KDE Plasma. Its interface is of very high quality, and its apps talk to each other. It comes in two editions: `waldrich-desktop` for everyday use, and `waldrich-full`, which adds tools for development and security.
+
+## Decisions taken (2026-12-29)
+
+- **Delivery:** first a pacman repository with meta-packages, then an ISO with an installer once things are stable. Until the system is usable, nothing is published outside GitHub.
+- **Name:** the system and its apps are called Waldrich, with `lu.waldrich.*` IDs. Vitro stays as the name of the visual style.
+- **Shell:** the island and the dock become a single shell, set up from a single settings app (approach C: curated, with an "Advanced" section).
+- **Every app works on its own.** It can run without the rest of the desktop. Installed alongside the whole suite, it gains integration and features. Repos stay separate.
+- **X11 and Wayland are both supported.** The author uses Xorg at work and Wayland on their personal machine.
+- **CI only for what matters.** Builds and tests run fast, on each PR. Anything slow stays out, so it does not hold back new features.
+
+## Steps
+
+1. **Rename to Waldrich.** In progress (`docs/superpowers/plans/2026-12-29-waldrich-rename.md`).
+2. **Install from GitHub, made safe:**
+   - A single install script that clones, builds and configures everything.
+   - A pacman hook that rebuilds Waldrich when KDE/Qt are updated. The 6.8.3 → 6.8.4 update broke the dock and the island.
+   - btrfs + snapper snapshots before each update, with a boot entry to roll back. *This machine's root is ext4, so btrfs snapshots are not available here. On existing installs the script detects the filesystem: on btrfs it uses snapper, on ext4 it offers Timeshift in rsync mode (slower, but it works). The ISO formats btrfs by default.*
+3. **Essential CI:** build and fast tests on an Arch container for each repo.
+4. **A single appearance definition.** The theme, the island, the dock and third-party themes all read from it, and change live.
+5. **Settings app** (Advanced section and the curated front), together with a **first-run assistant**:
+   - light/dark mode
+   - accent colour
+   - accounts
+   - the tools for the full edition
+
+   It also gets a **Privacy panel**. The panel shows what leaves the machine and where it goes (voice → Claude, Google/CalDAV accounts, Todoist, prices, weather), and has a switch to turn each of those features on or off.
+6. **A shared protocol between apps.** This is a DBus interface that each app implements: "search", "open", "recent". The island and search ask every installed app without knowing which apps they are, and an app works fine on its own when nobody asks it. This replaces the links written by hand inside the island.
+7. **Unify the island and the dock into one shell**, keeping X11 and Wayland. Before unifying, test the island and the dock with **multiple screens and fractional scaling**, on both X11 and Wayland.
+8. **The full edition** (dev + pentest through BlackArch), with a separate **Security session**. Security testing runs there, safely and apart from the personal and work machine. *Still to be discussed: how far the isolation goes (a separate user, a container, a VM), the network, and what crosses over between the sessions.*
+9. **Polish**, then publish the pacman repo. Before publishing, do a **security review of the apps that run as root or hold secrets**: Firewall, Store, Disks, Backup and KeePass (helpers, polkit, storage).
+10. **ISO** with an installer.
+
+## For later (not now)
+
+- Accessibility tied to the single appearance definition (reduced motion, high contrast, text size)
+- A performance budget for the shell (for example < 1% CPU when idle)
+- waldrich.lu as the project's home (docs, `repo.waldrich.lu`)
