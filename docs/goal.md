@@ -11,12 +11,7 @@ Make Waldrich a complete desktop that its author uses every day, on X11 at work 
 ## How to pick the next piece of work
 
 1. Open issues with the `daily-use` label come first. They are problems found in real use.
-2. Otherwise, take the open task with the lowest **Order** whose prerequisites are done. The Order ranges are:
-   - *Daily use*: 1–9
-   - *Foundation*: 10–99
-   - *Apps*: 100–299
-   - *Themes*: 300–899
-   - *Release readiness*: 900+
+2. Otherwise, take the open task with the lowest **Order** whose prerequisites are done. Order is one sequence for the whole plan (1, 2, 3, …): the project's **Plan** view lists the open tasks in that order. A new issue gets an Order that puts it where it belongs; renumber the ones after it if needed.
 3. Apps and themes may go ahead while Foundation is unfinished. When a Foundation piece lands (appearance definition, protocol, addons), bring the apps up to it.
 4. Set the task's Status to *In Progress* when you start it and *Done* when you close it.
 
