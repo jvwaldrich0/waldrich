@@ -1,0 +1,14 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/lib/libQt6*
+Target = usr/lib/libKF6*
+Target = usr/lib/libPlasma*
+Target = usr/lib/libkwin*
+Target = usr/lib/libLayerShellQt*
+
+[Action]
+Description = Marking Waldrich for a rebuild...
+When = PostTransaction
+Exec = /usr/local/libexec/waldrich/mark-rebuild
