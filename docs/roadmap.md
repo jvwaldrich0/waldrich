@@ -13,11 +13,11 @@ Waldrich is a distribution built on Arch Linux and KDE Plasma. Its interface is 
 
 ## Steps
 
-1. **Rename to Waldrich.** In progress (`docs/superpowers/plans/2026-12-29-waldrich-rename.md`).
+1. **Rename to Waldrich.** Done (`docs/superpowers/plans/2026-12-29-waldrich-rename.md`).
 2. **Install from GitHub, made safe:**
    - A single install script that clones, builds and configures everything.
    - A pacman hook that rebuilds Waldrich when KDE/Qt are updated. The 6.8.3 → 6.8.4 update broke the dock and the island.
-   - btrfs + snapper snapshots before each update, with a boot entry to roll back. *This machine's root is ext4, so btrfs snapshots are not available here. On existing installs the script detects the filesystem: on btrfs it uses snapper, on ext4 it offers Timeshift in rsync mode (slower, but it works). The ISO formats btrfs by default.*
+   - Light rollback instead of snapshots: a checkpoint of the package list and `/etc` before each pacman transaction (the 5 newest kept), the pacman cache keeping 2 versions of each package, and `waldrich-rollback` to return to a checkpoint. This machine's root is ext4 with 17 GB free, so full snapshots do not fit here.
 3. **Essential CI:** build and fast tests on an Arch container for each repo.
 4. **A single appearance definition.** The theme, the island, the dock and third-party themes all read from it, and change live.
 5. **Settings app** (Advanced section and the curated front), together with a **first-run assistant**:
@@ -38,3 +38,4 @@ Waldrich is a distribution built on Arch Linux and KDE Plasma. Its interface is 
 - Accessibility tied to the single appearance definition (reduced motion, high contrast, text size)
 - A performance budget for the shell (for example < 1% CPU when idle)
 - waldrich.lu as the project's home (docs, `repo.waldrich.lu`)
+- Full snapshots (snapper on btrfs, Timeshift rsync) for machines with room

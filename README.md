@@ -35,16 +35,46 @@ The apps:
 | [Firewall](https://github.com/jvwaldrich0/waldrich-firewall) | Who in the network gets to your computer. Every change goes back by itself unless you keep it |
 | [vitro-themes](https://github.com/jvwaldrich0/vitro-themes) | The same glass for Orca, VSCode, Zed, Konsole, Obsidian, qBittorrent, VLC, OpenCode, PdfCraft, WordCraft, DeckCraft and GridCraft |
 
-## Get them all
+## Install
 
 ```sh
 git clone --recurse-submodules https://github.com/jvwaldrich0/waldrich
 cd waldrich
+./install.sh
 ```
 
-To install one, run `./install.sh` in its folder (`./install.py` for the themes). What it needs is in its own README.
+This installs the apps, the island, the dock and the Vitro theme for your user. It needs no root. Run it again to update everything.
 
-Or install all of them at once with the top-level `./install.sh`.
+The root part is separate. It installs the packages Waldrich needs, Disks, the optional engines (Store, Cleaner, Firewall) and the pacman hooks. It asks for sudo:
+
+```sh
+./install.sh --system
+```
+
+Other options:
+
+- `./install.sh --update` pulls the superproject, its submodules and the other repositories, then installs again.
+- `./install.sh --remove` removes what was installed in `~/.local`. Your data stays.
+- `./install.sh --dry-run` prints the steps and changes nothing.
+
+To install one app, run `./install.sh` in its folder (`./install.py` for the themes). What it needs is in its own README.
+
+### After a KDE or Qt update
+
+When an update changes Qt, KDE Frameworks, Plasma or KWin, the pacman hook records the new versions. Waldrich then rebuilds itself in your session and restarts the island and the dock. You get a notification when it starts and when it ends. If it fails, the notification names the repository, and the full log is in `~/.local/state/waldrich/rebuild.log`. If you were logged out during the update, the rebuild runs at your next login.
+
+### Rolling back
+
+Before each pacman transaction, Waldrich saves the package list and a copy of `/etc` as a checkpoint. The 5 newest checkpoints are kept, and the pacman cache keeps the 2 latest versions of each package. Checkpoints are in `/var/lib/waldrich/checkpoints`, which only root can read.
+
+```sh
+sudo waldrich-rollback --list    # the checkpoints, and how many packages differ from now
+sudo waldrich-rollback           # go back to the newest checkpoint
+sudo waldrich-rollback <id>      # go back to another checkpoint
+sudo waldrich-rollback --etc     # also restore the /etc files that differ
+```
+
+Rollback shows the plan and asks before it changes anything. Packages missing from the cache are offered from the Arch Linux Archive, only if you agree. Any package that cannot be found is listed and skipped. Each `/etc` file it replaces is first saved as `<file>.waldrich-rollback`. A rollback is a pacman transaction too, so it leaves a checkpoint of its own.
 
 ## Update
 
