@@ -49,6 +49,7 @@ save_into() {
 prune() {
     local -a all=()
     local entry i
+    # shellcheck disable=SC2012  # checkpoint names are plain timestamps
     while IFS= read -r entry; do
         all+=("$entry")
     done < <(ls -1 "$CHECKPOINTS" | sort)
