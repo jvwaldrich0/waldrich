@@ -33,7 +33,7 @@ The apps:
 | [Network](https://github.com/jvwaldrich0/waldrich-network) | Which programs use the network, which ports are open and which devices are there, without root |
 | [Games](https://github.com/jvwaldrich0/waldrich-games) | Your games from Steam, Heroic, Lutris, Bottles and the menu in one window, with their time, and quiet while you play |
 | [Firewall](https://github.com/jvwaldrich0/waldrich-firewall) | Who in the network gets to your computer. Every change goes back by itself unless you keep it |
-| [vitro-themes](https://github.com/jvwaldrich0/vitro-themes) | The same glass for Orca, VSCode, Zed, Konsole, Obsidian, qBittorrent, VLC, OpenCode, PdfCraft, WordCraft, DeckCraft and GridCraft |
+| [vitro-themes](https://github.com/jvwaldrich0/vitro-themes) | The same glass for Orca, VSCode, Zed, Konsole, Warp, Obsidian, qBittorrent, VLC, OpenCode, PdfCraft, WordCraft, DeckCraft and GridCraft |
 
 ## Install
 
