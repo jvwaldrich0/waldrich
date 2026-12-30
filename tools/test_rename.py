@@ -240,3 +240,43 @@ def test_cli_extra_dock(tmp_path):
     assert (repo / "app/waldrichdock.notifyrc").read_text() == "Name=Dock\n"
     assert (repo / "README.md").read_text() == "Waldrich Dock, based on Latte Dock\n"
     assert "betterdock.notifyrc -> app/waldrichdock.notifyrc" in _git(repo, "status", "--porcelain")
+
+
+# ---- --extra island ---------------------------------------------------------
+
+def _island(text):
+    return rename_text(text, APPS, extra="island")
+
+
+def test_island_identifiers():
+    assert _island("dynamic-island-tiling") == "waldrich-island-tiling"
+    assert _island("dynamic-island-whisper") == "waldrich-island-whisper"
+    assert _island("dynamic-island.conf") == "waldrich-island.conf"
+    assert _island("https://github.com/jvwaldrich0/dynamic-island.git") == "https://github.com/jvwaldrich0/waldrich-island.git"
+    assert _island("/dynamicisland/BluetoothAgent") == "/waldrichisland/BluetoothAgent"
+    assert _island("DYNAMIC_ISLAND_BATTERY") == "WALDRICH_ISLAND_BATTERY"
+    assert _island("io.github.jvwaldrich0.DynamicIsland.Tiling") == "lu.waldrich.Island.Tiling"
+
+
+def test_island_keeps_upstream_credit():
+    for s in ["https://github.com/Alnyz/dynamic-island",
+              "https://github.com/Alnyz/dynamic-island/tree/port/plasma5-x11",
+              "[Dynamic Island](https://github.com/Alnyz/dynamic-island) by Alnyz",
+              "Notchy and the Dynamic Island on Apple's devices: the idea."]:
+        assert rename.rewrite_content("README.md", s.encode(), APPS, rename.rules_with_extra(["island"])) is None
+
+
+def test_island_names_on_screen_and_in_prose():
+    rules = rename.rules_with_extra(["island"])
+    assert rename.rewrite_content("qml/X.qml", b'title: "Dynamic Island settings"\n', APPS, rules) \
+        == b'title: "Island settings"\n'
+    assert rename.rewrite_content("data/x.desktop.in", b"Name=Dynamic Island\n", APPS, rules) \
+        == b"Name=Island\n"
+    assert rename.rewrite_content("README.md", b"Open **Dynamic Island** from the menu.\n", APPS, rules) \
+        == b"Open **Waldrich Island** from the menu.\n"
+
+
+def test_island_shot_is_screenshot():
+    assert _island("as those of Vitro Shot") == "as those of Waldrich Screenshot"
+    assert _island("waldrich-shot") == "waldrich-shot"
+    assert _island("lu.waldrich.Shot") == "lu.waldrich.Shot"

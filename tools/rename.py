@@ -60,7 +60,8 @@ def build_rules(apps):
 
 
 RULES = build_rules(APPS)
-PO_KINDS = {"prose", "derived", "dock-id", "dock-config", "dock-ident", "dock-screen"}
+PO_KINDS = {"prose", "derived", "dock-id", "dock-config", "dock-ident", "dock-screen",
+            "island-ident", "island-shot", "island-screen"}
 
 
 # --extra dock: better-dock -> waldrich-dock. The upstream latte/Latte names stay.
@@ -85,7 +86,21 @@ DOCK_RULES = [
     ("dock-prose", _compile(r"Better Dock"), "Waldrich Dock"),
 ]
 DOCK_PROSE = re.compile(r"(\.(md|svg|spec)|(^|/)(dep5|AUTHORS[^/]*))$")
-EXTRAS = {"dock": DOCK_RULES}
+# --extra island: dynamic-island -> waldrich-island. The base RULES already turn the
+# D-Bus id io.github.jvwaldrich0.DynamicIsland into lu.waldrich.Island. The upstream
+# project (github.com/Alnyz/dynamic-island, "Dynamic Island" in the credits) and Apple's
+# feature keep their names. "Dynamic Island" is "Island" on screen and "Waldrich Island"
+# in prose files. "Waldrich Shot" in prose is "Waldrich Screenshot".
+ISLAND_RULES = [
+    ("island-ident", _compile(r"DYNAMIC_ISLAND_"), "WALDRICH_ISLAND_"),
+    ("island-ident", _compile(r"(?<!Alnyz/)dynamic-island"), "waldrich-island"),
+    ("island-ident", _compile(r"DynamicIsland"), "WaldrichIsland"),
+    ("island-ident", _compile(r"dynamicisland"), "waldrichisland"),
+    ("island-shot", _compile(r"\bWaldrich Shot\b"), "Waldrich Screenshot"),
+    ("island-screen", _compile(r"Dynamic Island(?!\]\(https://github\.com/Alnyz| on Apple)"), "Island"),
+    ("island-prose", _compile(r"Dynamic Island(?!\]\(https://github\.com/Alnyz| on Apple)"), "Waldrich Island"),
+]
+EXTRAS = {"dock": DOCK_RULES, "island": ISLAND_RULES}
 
 
 def rules_with_extra(names):
@@ -98,11 +113,16 @@ def rules_with_extra(names):
 
 
 def _kinds_for(rel, rules):
-    """Kinds to apply to this file. Only the dock rule set is path scoped."""
-    if rules is None or not any(k in ("dock-screen", "dock-prose") for k, _, _ in rules):
+    """Kinds to apply to this file. The dock and island sets are path scoped:
+    prose files get "Waldrich <Name>", everything else the plain name."""
+    if rules is None:
         return None
-    skip = "dock-screen" if DOCK_PROSE.search(rel) else "dock-prose"
-    return {k for k, _, _ in rules} - {skip}
+    present = {k for k, _, _ in rules}
+    skip = set()
+    for screen, prose in (("dock-screen", "dock-prose"), ("island-screen", "island-prose")):
+        if screen in present or prose in present:
+            skip.add(screen if DOCK_PROSE.search(rel) else prose)
+    return present - skip if skip else None
 
 
 def _rules_for(apps, rules):
@@ -111,7 +131,11 @@ def _rules_for(apps, rules):
     return RULES if apps == APPS else build_rules(apps)
 
 
-def rename_text(text, apps, rules=None, kinds=None):
+def rename_text(text, apps, rules=None, kinds=None, extra=None):
+    if extra is not None and rules is None:
+        rules = rules_with_extra([extra] if isinstance(extra, str) else extra)
+        if kinds is None:
+            kinds = {k for k, _, _ in rules} - {"dock-prose", "island-prose"}
     for kind, rx, repl in _rules_for(apps, rules):
         if kinds is None or kind in kinds:
             text = rx.sub(repl, text)
@@ -211,7 +235,7 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true",
                     help="print what would change, change nothing")
     ap.add_argument("--extra", action="append", default=[], metavar="SET",
-                    help="also apply an extra rule set (dock)")
+                    help="also apply an extra rule set (dock, island)")
     args = ap.parse_args(argv)
     rules = rules_with_extra(args.extra) if args.extra else None
     run(os.path.abspath(args.repo), dry_run=args.dry_run, rules=rules)
