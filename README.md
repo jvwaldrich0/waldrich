@@ -43,7 +43,7 @@ cd waldrich
 ./install.sh
 ```
 
-This installs the apps, the island, the dock and the Vitro theme for your user. It needs no root. Run it again to update everything.
+This installs the apps, the island, the dock and the Vitro theme for your user. It needs no root. Run it again to rebuild what is checked out. To pull the newest code first, use `--update`. If packages are missing, it prints the `sudo pacman -S --needed ...` line to run, or you can use `./install.sh --system`.
 
 The root part is separate. It installs the packages Waldrich needs, Disks, the optional engines (Store, Cleaner, Firewall) and the pacman hooks. It asks for sudo:
 
@@ -53,7 +53,7 @@ The root part is separate. It installs the packages Waldrich needs, Disks, the o
 
 Other options:
 
-- `./install.sh --update` pulls the superproject, its submodules and the other repositories, then installs again.
+- `./install.sh --update` pulls the superproject, its submodules and the other repositories, then installs again. It follows the `main` branch of each app.
 - `./install.sh --remove` removes what was installed in `~/.local`. Your data stays.
 - `./install.sh --dry-run` prints the steps and changes nothing.
 
@@ -74,9 +74,11 @@ sudo waldrich-rollback <id>      # go back to another checkpoint
 sudo waldrich-rollback --etc     # also restore the /etc files that differ
 ```
 
-Rollback shows the plan and asks before it changes anything. Packages missing from the cache are offered from the Arch Linux Archive, only if you agree. Any package that cannot be found is listed and skipped. Each `/etc` file it replaces is first saved as `<file>.waldrich-rollback`. A rollback is a pacman transaction too, so it leaves a checkpoint of its own.
+`<id>` is a checkpoint name from `--list`. Rollback shows the plan and asks before it changes anything. Packages missing from the cache are offered from the Arch Linux Archive, only if you agree. Any package that cannot be found is listed and skipped. Each `/etc` file it replaces is first saved as `<file>.waldrich-rollback`. A rollback is a pacman transaction too, so it leaves a checkpoint of its own.
 
-## Update
+## Update (for maintainers)
+
+Users run `./install.sh --update`. This section is for maintainers who pin the submodules.
 
 Each submodule stays at a fixed commit. To move them all to the latest `main` of their repositories:
 
