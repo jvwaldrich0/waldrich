@@ -1,37 +1,44 @@
-# Vitro applications
+# Waldrich
 
-Applications of dark and light glass for KDE Plasma 6, in one place. Each one lives in its own repository and is here as a submodule. They match [Vitro](https://github.com/jvwaldrich0/vitro), the application style.
+A desktop built on Arch Linux and KDE Plasma, whose apps work together. Its look is [Vitro](https://github.com/jvwaldrich0/vitro). Each app lives in its own repository and is here as a submodule.
+
+The shell:
+
+- [Island](https://github.com/jvwaldrich0/waldrich-island), the notch at the top of the screen, where the apps show what they are doing.
+- [Dock](https://github.com/jvwaldrich0/waldrich-dock), the dock for the apps.
+
+The apps:
 
 | | |
 |---|---|
-| [vitro-calculator](https://github.com/jvwaldrich0/vitro-calculator) | A calculator with basic, scientific, programmer and converter modes |
-| [vitro-disks](https://github.com/jvwaldrich0/vitro-disks) | A partition manager with the engine of GParted |
-| [vitro-connect](https://github.com/jvwaldrich0/vitro-connect) | A window for KDE Connect |
-| [vitro-shot](https://github.com/jvwaldrich0/vitro-shot) | Screenshots with the tools and the keys of Flameshot |
-| [vitro-tasks](https://github.com/jvwaldrich0/vitro-tasks) | A to-do list, on its own or in step with Todoist |
-| [vitro-keepass](https://github.com/jvwaldrich0/vitro-keepass) | A password manager for the vaults of KeePassXC |
-| [vitro-monitor](https://github.com/jvwaldrich0/vitro-monitor) | A system monitor, by app and by process |
-| [vitro-images](https://github.com/jvwaldrich0/vitro-images) | An image viewer, with crop and turn |
-| [vitro-notepad](https://github.com/jvwaldrich0/vitro-notepad) | A text editor that never loses text |
-| [vitro-markdown](https://github.com/jvwaldrich0/vitro-markdown) | A reader for Markdown that opens nothing behind your back |
-| [vitro-archive](https://github.com/jvwaldrich0/vitro-archive) | An archive manager that never writes over a file of yours |
-| [vitro-clock](https://github.com/jvwaldrich0/vitro-clock) | Alarms, timers, a stopwatch and the world clock, that ring with the window closed |
-| [vitro-calendar](https://github.com/jvwaldrich0/vitro-calendar) | A calendar in step with Google Calendar and CalDAV, that works offline and shows your tasks beside the events |
-| [vitro-contacts](https://github.com/jvwaldrich0/vitro-contacts) | The people you know, in step with Google Contacts and CardDAV, with birthdays and safe merging |
-| [vitro-logs](https://github.com/jvwaldrich0/vitro-logs) | What the computer and its services say, and a notice when one fails |
-| [vitro-cleaner](https://github.com/jvwaldrich0/vitro-cleaner) | What takes the room on the disk, and a careful cleaning that shows everything first |
-| [vitro-convert](https://github.com/jvwaldrich0/vitro-convert) | Pictures, videos, sound, PDF and documents into another format; the original stays |
-| [vitro-store](https://github.com/jvwaldrich0/vitro-store) | Apps, packages, Flatpaks, firmware and updates for Arch Linux, with everything that will change shown before |
-| [vitro-backup](https://github.com/jvwaldrich0/vitro-backup) | Encrypted backups with restic, and restoring that shows first what it will change |
-| [vitro-network](https://github.com/jvwaldrich0/vitro-network) | Which programs use the network, which ports are open and which devices are there, without root |
-| [vitro-games](https://github.com/jvwaldrich0/vitro-games) | Your games from Steam, Heroic, Lutris, Bottles and the menu in one window, with their time, and quiet while you play |
-| [vitro-firewall](https://github.com/jvwaldrich0/vitro-firewall) | Who in the network gets to your computer. Every change goes back by itself unless you keep it |
+| [Calculator](https://github.com/jvwaldrich0/waldrich-calculator) | A calculator with basic, scientific, programmer and converter modes |
+| [Disks](https://github.com/jvwaldrich0/waldrich-disks) | A partition manager with the engine of GParted |
+| [Connect](https://github.com/jvwaldrich0/waldrich-connect) | A window for KDE Connect |
+| [Shot](https://github.com/jvwaldrich0/waldrich-shot) | Screenshots with the tools and the keys of Flameshot |
+| [Tasks](https://github.com/jvwaldrich0/waldrich-tasks) | A to-do list, on its own or in step with Todoist |
+| [Keepass](https://github.com/jvwaldrich0/waldrich-keepass) | A password manager for the vaults of KeePassXC |
+| [Monitor](https://github.com/jvwaldrich0/waldrich-monitor) | A system monitor, by app and by process |
+| [Images](https://github.com/jvwaldrich0/waldrich-images) | An image viewer, with crop and turn |
+| [Notepad](https://github.com/jvwaldrich0/waldrich-notepad) | A text editor that never loses text |
+| [Markdown](https://github.com/jvwaldrich0/waldrich-markdown) | A reader for Markdown that opens nothing behind your back |
+| [Archive](https://github.com/jvwaldrich0/waldrich-archive) | An archive manager that never writes over a file of yours |
+| [Clock](https://github.com/jvwaldrich0/waldrich-clock) | Alarms, timers, a stopwatch and the world clock, that ring with the window closed |
+| [Calendar](https://github.com/jvwaldrich0/waldrich-calendar) | A calendar in step with Google Calendar and CalDAV, that works offline and shows your tasks beside the events |
+| [Contacts](https://github.com/jvwaldrich0/waldrich-contacts) | The people you know, in step with Google Contacts and CardDAV, with birthdays and safe merging |
+| [Logs](https://github.com/jvwaldrich0/waldrich-logs) | What the computer and its services say, and a notice when one fails |
+| [Cleaner](https://github.com/jvwaldrich0/waldrich-cleaner) | What takes the room on the disk, and a careful cleaning that shows everything first |
+| [Convert](https://github.com/jvwaldrich0/waldrich-convert) | Pictures, videos, sound, PDF and documents into another format; the original stays |
+| [Store](https://github.com/jvwaldrich0/waldrich-store) | Apps, packages, Flatpaks, firmware and updates for Arch Linux, with everything that will change shown before |
+| [Backup](https://github.com/jvwaldrich0/waldrich-backup) | Encrypted backups with restic, and restoring that shows first what it will change |
+| [Network](https://github.com/jvwaldrich0/waldrich-network) | Which programs use the network, which ports are open and which devices are there, without root |
+| [Games](https://github.com/jvwaldrich0/waldrich-games) | Your games from Steam, Heroic, Lutris, Bottles and the menu in one window, with their time, and quiet while you play |
+| [Firewall](https://github.com/jvwaldrich0/waldrich-firewall) | Who in the network gets to your computer. Every change goes back by itself unless you keep it |
 | [vitro-themes](https://github.com/jvwaldrich0/vitro-themes) | The same glass for Orca, VSCode, Zed, Konsole, Obsidian, qBittorrent, VLC, OpenCode, PdfCraft, WordCraft, DeckCraft and GridCraft |
 
 ## Get them all
 
 ```sh
-git clone --recurse-submodules https://github.com/jvwaldrich0/vitro-application
+git clone --recurse-submodules https://github.com/jvwaldrich0/waldrich-application
 ```
 
 To install one, run `./install.sh` in its folder (`./install.py` for the themes). What it needs is in its own README.
@@ -48,3 +55,5 @@ git commit -am "Update the applications"
 ## License
 
 Each application has its own license, in its repository. All of them are GPL-3.0.
+
+The plan for what comes next is in [docs/roadmap.md](docs/roadmap.md).

@@ -14,14 +14,14 @@ export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}"
 jobs="$(nproc)"
 
 repos=(
-  "$root"/vitro-{archive,backup,calculator,calendar,cleaner,clock,connect,contacts,convert,disks,firewall,games,images,keepass,logs,markdown,monitor,network,notepad,shot,store,tasks,themes}
+  "$root"/waldrich-{archive,backup,calculator,calendar,cleaner,clock,connect,contacts,convert,disks,firewall,games,images,keepass,logs,markdown,monitor,network,notepad,shot,store,tasks} "$root"/vitro-themes
   "$projects/dynamic-island"
   "$projects/better-dock"
 )
 
 extra_flags() {
   case "$(basename "$1")" in
-    vitro-disks)    echo "-DBUILD_ENGINE=ON -DBUILD_INTERFACE=ON" ;;
+    waldrich-disks)    echo "-DBUILD_ENGINE=ON -DBUILD_INTERFACE=ON" ;;
     dynamic-island) echo "-DCMAKE_PREFIX_PATH=$HOME/.local" ;;
     better-dock)    echo "-DCMAKE_PREFIX_PATH=$HOME/.local -DCMAKE_INSTALL_PREFIX=$HOME/.local -DKDE_INSTALL_QTPLUGINDIR=lib/plugins -DKDE_INSTALL_PLUGINDIR=lib/plugins -DKDE_INSTALL_QMLDIR=lib/qml" ;;
   esac
