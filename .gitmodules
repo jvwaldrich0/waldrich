@@ -1,78 +1,78 @@
-[submodule "vitro-calculator"]
-	path = vitro-calculator
-	url = https://github.com/jvwaldrich0/vitro-calculator.git
+[submodule "waldrich-calculator"]
+	path = waldrich-calculator
+	url = https://github.com/jvwaldrich0/waldrich-calculator.git
 	branch = main
-[submodule "vitro-disks"]
-	path = vitro-disks
-	url = https://github.com/jvwaldrich0/vitro-disks.git
+[submodule "waldrich-disks"]
+	path = waldrich-disks
+	url = https://github.com/jvwaldrich0/waldrich-disks.git
 	branch = main
-[submodule "vitro-connect"]
-	path = vitro-connect
-	url = https://github.com/jvwaldrich0/vitro-connect.git
+[submodule "waldrich-connect"]
+	path = waldrich-connect
+	url = https://github.com/jvwaldrich0/waldrich-connect.git
 	branch = main
-[submodule "vitro-shot"]
-	path = vitro-shot
-	url = https://github.com/jvwaldrich0/vitro-shot.git
+[submodule "waldrich-shot"]
+	path = waldrich-shot
+	url = https://github.com/jvwaldrich0/waldrich-shot.git
 	branch = main
 [submodule "vitro-themes"]
 	path = vitro-themes
 	url = https://github.com/jvwaldrich0/vitro-themes.git
 	branch = main
-[submodule "vitro-tasks"]
-	path = vitro-tasks
-	url = https://github.com/jvwaldrich0/vitro-tasks.git
+[submodule "waldrich-tasks"]
+	path = waldrich-tasks
+	url = https://github.com/jvwaldrich0/waldrich-tasks.git
 	branch = main
-[submodule "vitro-keepass"]
-	path = vitro-keepass
-	url = https://github.com/jvwaldrich0/vitro-keepass.git
+[submodule "waldrich-keepass"]
+	path = waldrich-keepass
+	url = https://github.com/jvwaldrich0/waldrich-keepass.git
 	branch = main
-[submodule "vitro-monitor"]
-	path = vitro-monitor
-	url = https://github.com/jvwaldrich0/vitro-monitor.git
-[submodule "vitro-images"]
-	path = vitro-images
-	url = https://github.com/jvwaldrich0/vitro-images.git
+[submodule "waldrich-monitor"]
+	path = waldrich-monitor
+	url = https://github.com/jvwaldrich0/waldrich-monitor.git
+[submodule "waldrich-images"]
+	path = waldrich-images
+	url = https://github.com/jvwaldrich0/waldrich-images.git
 	branch = main
-[submodule "vitro-notepad"]
-	path = vitro-notepad
-	url = https://github.com/jvwaldrich0/vitro-notepad.git
+[submodule "waldrich-notepad"]
+	path = waldrich-notepad
+	url = https://github.com/jvwaldrich0/waldrich-notepad.git
 	branch = main
-[submodule "vitro-markdown"]
-	path = vitro-markdown
-	url = https://github.com/jvwaldrich0/vitro-markdown
-[submodule "vitro-archive"]
-	path = vitro-archive
-	url = https://github.com/jvwaldrich0/vitro-archive
-[submodule "vitro-clock"]
-	path = vitro-clock
-	url = https://github.com/jvwaldrich0/vitro-clock
-[submodule "vitro-calendar"]
-	path = vitro-calendar
-	url = https://github.com/jvwaldrich0/vitro-calendar
-[submodule "vitro-contacts"]
-	path = vitro-contacts
-	url = https://github.com/jvwaldrich0/vitro-contacts
-[submodule "vitro-logs"]
-	path = vitro-logs
-	url = https://github.com/jvwaldrich0/vitro-logs
-[submodule "vitro-cleaner"]
-	path = vitro-cleaner
-	url = https://github.com/jvwaldrich0/vitro-cleaner
-[submodule "vitro-convert"]
-	path = vitro-convert
-	url = https://github.com/jvwaldrich0/vitro-convert
-[submodule "vitro-store"]
-	path = vitro-store
-	url = https://github.com/jvwaldrich0/vitro-store
-[submodule "vitro-backup"]
-	path = vitro-backup
-	url = https://github.com/jvwaldrich0/vitro-backup
-[submodule "vitro-network"]
-	path = vitro-network
-	url = https://github.com/jvwaldrich0/vitro-network
-[submodule "vitro-games"]
-	path = vitro-games
-	url = https://github.com/jvwaldrich0/vitro-games
-[submodule "vitro-firewall"]
-	path = vitro-firewall
-	url = https://github.com/jvwaldrich0/vitro-firewall
+[submodule "waldrich-markdown"]
+	path = waldrich-markdown
+	url = https://github.com/jvwaldrich0/waldrich-markdown
+[submodule "waldrich-archive"]
+	path = waldrich-archive
+	url = https://github.com/jvwaldrich0/waldrich-archive
+[submodule "waldrich-clock"]
+	path = waldrich-clock
+	url = https://github.com/jvwaldrich0/waldrich-clock
+[submodule "waldrich-calendar"]
+	path = waldrich-calendar
+	url = https://github.com/jvwaldrich0/waldrich-calendar
+[submodule "waldrich-contacts"]
+	path = waldrich-contacts
+	url = https://github.com/jvwaldrich0/waldrich-contacts
+[submodule "waldrich-logs"]
+	path = waldrich-logs
+	url = https://github.com/jvwaldrich0/waldrich-logs
+[submodule "waldrich-cleaner"]
+	path = waldrich-cleaner
+	url = https://github.com/jvwaldrich0/waldrich-cleaner
+[submodule "waldrich-convert"]
+	path = waldrich-convert
+	url = https://github.com/jvwaldrich0/waldrich-convert
+[submodule "waldrich-store"]
+	path = waldrich-store
+	url = https://github.com/jvwaldrich0/waldrich-store
+[submodule "waldrich-backup"]
+	path = waldrich-backup
+	url = https://github.com/jvwaldrich0/waldrich-backup
+[submodule "waldrich-network"]
+	path = waldrich-network
+	url = https://github.com/jvwaldrich0/waldrich-network
+[submodule "waldrich-games"]
+	path = waldrich-games
+	url = https://github.com/jvwaldrich0/waldrich-games
+[submodule "waldrich-firewall"]
+	path = waldrich-firewall
+	url = https://github.com/jvwaldrich0/waldrich-firewall
