@@ -21,6 +21,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: jvwaldrich0/waldrich
+          # The scripts come from the same commit as this workflow file.
+          ref: ${{ github.job_workflow_sha || 'main' }}
           path: .waldrich-ci
           persist-credentials: false
       # actions/checkout only accepts paths inside the workspace, so move the CI scripts out of it.
