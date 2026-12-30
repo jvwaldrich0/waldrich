@@ -148,6 +148,23 @@ class BuildTest(unittest.TestCase):
                 self.assertEqual(argv[:3], ["-u", "builder", "--"])
             self.assertTrue(os.path.islink(localtime))
 
+    def test_root_default_ccache_dir_is_builders(self):
+        with Sandbox() as sb:
+            stub_tools(sb)
+            sb.stub("id", rc=1)
+            for tool in ("useradd", "chown", "mkdir"):
+                sb.stub(tool)
+            sb.stub("runuser", passthrough=True)
+            repo = make_repo(sb)
+            r = sb.run(SCRIPT, repo, env={
+                "WALDRICH_CI_NO_INSTALL": "1", "WALDRICH_CI_UID": "0", "CCACHE_DIR": None,
+                "WORK": os.path.join(sb.tmp, "src"),
+                "WALDRICH_CI_LOCALTIME": os.path.join(sb.tmp, "localtime")})
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn(["/home/builder/.ccache"], [c[-1:] for c in sb.calls("mkdir")])
+            self.assertEqual(sb.calls("chown")[0],
+                             ["-R", "builder:", os.path.join(sb.tmp, "src"), "/home/builder/.ccache"])
+
     def test_tz_is_exported(self):
         with Sandbox() as sb:
             stub_tools(sb)
