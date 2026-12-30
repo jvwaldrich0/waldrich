@@ -1,6 +1,6 @@
 # Waldrich: roadmap
 
-Waldrich is a distribution built on Arch Linux and KDE Plasma. Its interface is of very high quality, and its apps talk to each other. It comes in two editions: `waldrich-desktop` for everyday use, and `waldrich-full`, which adds tools for development and security.
+Waldrich is a distribution built on Arch Linux and KDE Plasma. Its interface is of very high quality, and its apps talk to each other. It is delivered in levels, as pacman packages and as a live ISO (see "Editions and packages" below).
 
 ## Decisions taken (2026-12-29)
 
@@ -10,6 +10,17 @@ Waldrich is a distribution built on Arch Linux and KDE Plasma. Its interface is 
 - **Every app works on its own.** It can run without the rest of the desktop. Installed alongside the whole suite, it gains integration and features. Repos stay separate.
 - **X11 and Wayland are both supported.** The author uses Xorg at work and Wayland on their personal machine.
 - **CI only for what matters.** Builds and tests run fast, on each PR. Anything slow stays out, so it does not hold back new features.
+
+## Decisions taken (2026-12-30): editions and packages
+
+- **Packages, in levels.** Each app is its own package (`waldrich-calculator`, …). Three meta-packages sit on top:
+  - `waldrich-desktop`: the interface (Vitro theme, island, dock, settings).
+  - `waldrich-apps`: the 22 apps.
+  - `waldrich-full`: everything, through `waldrich-dev` (development tools) and `waldrich-security` (pentest tools through BlackArch), which can also be installed on their own.
+- **Integration goes one way.** Apps never depend on the interface. The interface finds the installed apps through the shared protocol (step 6), so an app installed later shows up in the island and in search by itself.
+- **Existing Plasma users are safe.** `waldrich-desktop` adds a separate "Waldrich" session at the login screen and leaves the user's Plasma session and settings alone. Nothing in `~/.config` is overwritten without a backup. Uninstalling, or picking the Plasma session again, restores what was there.
+- **Who rebuilds on Qt/KDE updates.** With packages, Waldrich's CI rebuilds and republishes the packages when Arch updates Qt or KDE, not the user's machine. The rebuild hook from step 2 stays for people who install from source.
+- **Live ISO with two installers.** The live ISO is the way to try Waldrich without installing it. It installs through Calamares (graphical, done first) or through a Waldrich profile for `archinstall` (the "Arch way").
 
 ## Steps
 
@@ -33,9 +44,10 @@ Waldrich is a distribution built on Arch Linux and KDE Plasma. Its interface is 
    It also gets a **Privacy panel**. The panel shows what leaves the machine and where it goes (voice → Claude, Google/CalDAV accounts, Todoist, prices, weather), and has a switch to turn each of those features on or off.
 6. **A shared protocol between apps.** This is a DBus interface that each app implements: "search", "open", "recent". The island and search ask every installed app without knowing which apps they are, and an app works fine on its own when nobody asks it. This replaces the links written by hand inside the island.
 7. **Unify the island and the dock into one shell**, keeping X11 and Wayland. Before unifying, test the island and the dock with **multiple screens and fractional scaling**, on both X11 and Wayland.
-8. **The full edition** (dev + pentest through BlackArch), with a separate **Security session**. Security testing runs there, safely and apart from the personal and work machine. *Still to be discussed: how far the isolation goes (a separate user, a container, a VM), the network, and what crosses over between the sessions.*
-9. **Polish**, then publish the pacman repo. Before publishing, do a **security review of the apps that run as root or hold secrets**: Firewall, Store, Disks, Backup and KeePass (helpers, polkit, storage).
-10. **ISO** with an installer.
+8. **Packaging.** A PKGBUILD for each app and for the interface, the meta-packages above, and a pacman repository published on GitHub Releases. CI rebuilds the packages when Arch updates Qt or KDE.
+9. **The full edition** (`waldrich-dev` + `waldrich-security`, pentest through BlackArch), with a separate **Security session**. Security testing runs there, safely and apart from the personal and work machine. *Still to be discussed: how far the isolation goes (a separate user, a container, a VM), the network, and what crosses over between the sessions.*
+10. **Polish and security review.** Before announcing the repository, review the apps that run as root or hold secrets: Firewall, Store, Disks, Backup and KeePass (helpers, polkit, storage).
+11. **Live ISO** with Calamares first, then a Waldrich profile for `archinstall`.
 
 ## For later (not now)
 
