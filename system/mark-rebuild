@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Record the versions of the Qt/KDE packages Waldrich is built against, so the
+# user-side rebuild can see that something changed. Runs as a PostTransaction
+# hook. It never builds: it only writes the stamp.
+set -euo pipefail
+
+ROOT="${WALDRICH_ROOT:-}"
+STATE="$ROOT/var/lib/waldrich"
+STAMP="$STATE/rebuild-stamp"
+
+mkdir -p "$STATE"
+tmp="$(mktemp "$STATE/.rebuild-stamp.XXXXXX")"
+trap 'rm -f -- "$tmp"' EXIT
+
+pacman -Q qt6-base kwin plasma-workspace kcoreaddons > "$tmp"
+chmod 0644 "$tmp"
+mv -f -- "$tmp" "$STAMP"
+trap - EXIT
