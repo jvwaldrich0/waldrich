@@ -68,8 +68,11 @@ load_deps() {
 }
 
 disks_note() { # also on failure, so it is never missed
-    local flag=""; [[ $mode == remove ]] && flag=" --remove"
-    echo "waldrich-disks needs root. Run: $self/install.sh --system  (or: cd $here/waldrich-disks && ./install.sh$flag)"
+    if [[ $mode == remove ]]; then
+        echo "waldrich-disks needs root. To remove it, run: cd $here/waldrich-disks && ./install.sh --remove"
+    else
+        echo "waldrich-disks needs root. Run: $self/install.sh --system  (or: cd $here/waldrich-disks && ./install.sh)"
+    fi
 }
 
 # ---- before building ----
@@ -181,8 +184,24 @@ setup_user() {
 
 # ---- building ----
 
+drop_stale_build() { # drop_stale_build <source dir> <build dir name>: a cache from another checkout path breaks cmake
+    local src=$1 name=$2 build cached
+    build=$src/$name
+    [[ -f $build/CMakeCache.txt ]] || return 0
+    cached=$(sed -n 's/^CMAKE_HOME_DIRECTORY:[A-Z]*=//p' "$build/CMakeCache.txt" | head -n 1)
+    [[ $cached != "$src" ]] || return 0
+    case $build in
+        "$src"/build | "$src"/build-waldrich) ;;
+        *) echo "refusing to remove $build" >&2; exit 1 ;;
+    esac
+    echo "removing stale build directory $build (it was configured for ${cached:-another source})"
+    if ((dry)); then return 0; fi
+    rm -rf -- "$build"
+}
+
 cmake_build() { # cmake_build <dir> [extra cmake args]
     local dir=$1; shift
+    drop_stale_build "$dir" build-waldrich
     in_dir "$dir" cmake -S . -B build-waldrich -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_PREFIX_PATH="$HOME/.local" -DCMAKE_INSTALL_PREFIX="$HOME/.local" "$@"
     in_dir "$dir" cmake --build build-waldrich -j"${JOBS:-$(nproc)}"
@@ -193,6 +212,7 @@ build_apps() {
     local app
     for app in "${apps[@]}"; do
         step "waldrich-$app"
+        drop_stale_build "$here/waldrich-$app" build
         in_dir "$here/waldrich-$app" ./install.sh
     done
 }
@@ -256,20 +276,24 @@ restart_apps() {
     local p i
     local env=(--setenv=QT_PLUGIN_PATH --setenv=QML_IMPORT_PATH) # bare form: copy the value from here
     restart_failed=()
-    for p in "$@"; do soft pkill -x "$p"; done
+    for p in "$@"; do soft pkill -u "$(id -u)" -x "$p"; done
     for p in "$@"; do
         if ((dry)); then echo "wait until $p has exited (5 s at most)"; continue; fi
-        for ((i = 0; i < 50; i++)); do pgrep -x "$p" > /dev/null || break; sleep 0.1; done
+        for ((i = 0; i < 50; i++)); do pgrep -u "$(id -u)" -x "$p" > /dev/null || break; sleep 0.1; done
     done
     for p in "$@"; do
         if ((dry)); then
-            echo "systemd-run --user --collect --unit=waldrich-restart-$p ${env[*]} -- $HOME/.local/bin/$p"
-        elif pgrep -x "$p" > /dev/null; then restart_failed+=("$p") # still alive: no second copy
-        elif ! systemd-run --user --collect --unit="waldrich-restart-$p" "${env[@]}" -- "$HOME/.local/bin/$p" > /dev/null; then
+            echo "systemd-run --user --collect --unit=waldrich-restart-$p -p PartOf=graphical-session.target ${env[*]} -- $HOME/.local/bin/$p"
+        elif pgrep -u "$(id -u)" -x "$p" > /dev/null; then restart_failed+=("$p") # still alive: no second copy
+        elif ! systemd-run --user --collect --unit="waldrich-restart-$p" -p PartOf=graphical-session.target "${env[@]}" -- "$HOME/.local/bin/$p" > /dev/null; then
             restart_failed+=("$p")
         fi
     done
     ((${#restart_failed[@]} == 0))
+}
+
+autostart_of() { # the autostart entry of a restartable app
+    case $1 in waldrich-island) echo waldrich-island.desktop ;; *) echo lu.waldrich.dock.desktop ;; esac
 }
 
 do_rebuild() {
@@ -279,9 +303,6 @@ do_rebuild() {
     if [[ -f $built && $(< "$stamp") == "$(< "$built")" ]]; then return 0; fi
 
     notify "Rebuilding Waldrich" "KDE or Qt was updated."
-    for p in waldrich-island waldrichdock; do
-        if pgrep -x "$p" > /dev/null; then running+=("$p"); fi
-    done
     if ((dry)); then
         { preflight && ensure_siblings && build_all; } && ok=0
     else
@@ -294,6 +315,12 @@ do_rebuild() {
         notify "Waldrich rebuild failed" "${repo:-setup} — see $log"
         return 1
     fi
+    # decided after the build: an app that started meanwhile, or has an autostart entry, comes back
+    for p in waldrich-island waldrichdock; do
+        if pgrep -u "$(id -u)" -x "$p" > /dev/null || [[ -e $HOME/.config/autostart/$(autostart_of "$p") ]]; then
+            running+=("$p")
+        fi
+    done
     export_paths
     if ! restart_apps "${running[@]}"; then
         echo "could not restart: ${restart_failed[*]}" >> "$log"

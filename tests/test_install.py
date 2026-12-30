@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import os
+import re
 import shutil
 import stat
 import unittest
@@ -23,6 +24,20 @@ def sandbox_for_install(sb, siblings=("waldrich-island", "waldrich-dock", "vitro
     for name in siblings:
         os.makedirs(os.path.join(parent, name))
     return {"WALDRICH_HERE": REPO, "WALDRICH_PARENT": parent}
+
+
+def fake_checkouts(sb, env):
+    """Give every app and vitro an install.sh that succeeds."""
+    here = os.path.join(sb.tmp, "here")
+    ok = "#!/usr/bin/env bash\nexit 0\n"
+    names = ("calculator connect shot tasks keepass monitor images notepad markdown archive "
+             "clock calendar contacts logs cleaner convert store backup network games firewall").split()
+    paths = [os.path.join(here, f"waldrich-{a}", "install.sh") for a in names]
+    paths.append(os.path.join(env["WALDRICH_PARENT"], "vitro", "install.sh"))
+    for p in paths:
+        write(p, ok)
+        os.chmod(p, 0o755)
+    return dict(env, WALDRICH_HERE=here)
 
 
 def write(path, text):
@@ -196,7 +211,7 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             for app in ("waldrich-island", "waldrichdock"):
                 self.assertIn(f"systemd-run --user --collect --unit=waldrich-restart-{app} "
-                              f"--setenv=QT_PLUGIN_PATH --setenv=QML_IMPORT_PATH "
+                              f"-p PartOf=graphical-session.target --setenv=QT_PLUGIN_PATH --setenv=QML_IMPORT_PATH "
                               f"-- {sb.path('home')}/.local/bin/{app}", r.stdout)
                 self.assertIn(f"wait until {app} has exited", r.stdout)
             self.assertNotIn("setsid", r.stdout)
@@ -229,6 +244,71 @@ class InstallTest(unittest.TestCase):
             last = sb.calls("notify-send")[-1]
             self.assertEqual(last[2], "Waldrich rebuild failed")
             self.assertIn("waldrich-island", last[3])
+
+    def test_rebuild_restarts_apps_with_autostart_that_are_not_running(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)  # pgrep says nothing is running
+            write(sb.path("home/.config/autostart/waldrich-island.desktop"), "")
+            write(sb.path("var/lib/waldrich/rebuild-stamp"), NEWER)
+            write(sb.path("home/.local/state/waldrich/built-against"), VERSIONS)
+            r = sb.run(SCRIPT, "--rebuild", "--dry-run", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("--unit=waldrich-restart-waldrich-island ", r.stdout)
+            self.assertNotIn("waldrich-restart-waldrichdock", r.stdout)
+            uid = str(os.getuid())
+            self.assertIn(f"pkill -u {uid} -x waldrich-island", r.stdout)
+            self.assertNotIn("pkill -x", r.stdout)
+
+    def test_rebuild_scopes_pgrep_to_the_user(self):
+        with Sandbox() as sb:
+            env = fake_checkouts(sb, sandbox_for_install(sb))
+            write(sb.path("home/.config/autostart/lu.waldrich.dock.desktop"), "")
+            write(sb.path("var/lib/waldrich/rebuild-stamp"), NEWER)
+            write(sb.path("home/.local/state/waldrich/built-against"), VERSIONS)
+            r = sb.run(SCRIPT, "--rebuild", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            calls = sb.calls("pgrep") + sb.calls("pkill")
+            self.assertTrue(calls)
+            for argv in calls:
+                self.assertEqual(argv[:2], ["-u", str(os.getuid())], argv)
+
+    def test_stale_cmake_caches_are_removed(self):
+        with Sandbox() as sb:
+            env = fake_checkouts(sb, sandbox_for_install(sb))
+            island = os.path.join(env["WALDRICH_PARENT"], "waldrich-island")
+            app = os.path.join(env["WALDRICH_HERE"], "waldrich-clock")
+            good = os.path.join(env["WALDRICH_PARENT"], "waldrich-dock")
+            write(os.path.join(island, "build-waldrich/CMakeCache.txt"),
+                  "CMAKE_HOME_DIRECTORY:INTERNAL=/old/place/waldrich-island\n")
+            write(os.path.join(app, "build/CMakeCache.txt"),
+                  "CMAKE_HOME_DIRECTORY:INTERNAL=/old/place/waldrich-clock\n")
+            write(os.path.join(good, "build-waldrich/CMakeCache.txt"),
+                  f"CMAKE_HOME_DIRECTORY:INTERNAL={good}\n")
+            r = sb.run(SCRIPT, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(os.path.exists(os.path.join(island, "build-waldrich")))
+            self.assertFalse(os.path.exists(os.path.join(app, "build")))
+            self.assertTrue(os.path.exists(os.path.join(good, "build-waldrich/CMakeCache.txt")))
+            self.assertIn("removing stale build directory", r.stdout)
+
+    def test_remove_dry_run_note_only_has_the_remove_command(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            r = sb.run(SCRIPT, "--remove", "--dry-run", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            note = [ln for ln in r.stdout.splitlines() if ln.startswith("waldrich-disks needs root")]
+            self.assertEqual(len(note), 1, r.stdout)
+            self.assertIn("./install.sh --remove", note[0])
+            self.assertNotIn("--system", note[0])
+
+    def test_package_list_matches_mark_rebuild(self):
+        with open(os.path.join(REPO, "system", "mark-rebuild")) as f:
+            m = re.search(r"pacman -Q ((?:[a-z0-9-]+ ?)+) >", f.read())
+        with open(os.path.join(REPO, SCRIPT)) as f:
+            n = re.search(r"^versions_of=\(([^)]*)\)", f.read(), re.M)
+        self.assertTrue(m and n)
+        self.assertEqual(m.group(1).split(), n.group(1).split())
+        self.assertEqual(len(m.group(1).split()), 4)
 
     def test_update_stops_on_dirty_submodule(self):
         with Sandbox() as sb:
