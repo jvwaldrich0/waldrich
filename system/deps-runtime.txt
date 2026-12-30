@@ -1,0 +1,27 @@
+# Packages Waldrich uses at RUN time only, one per line. '#' starts a comment.
+# Missing ones only print a warning; ./install.sh --system installs them.
+
+# waldrich-backup
+restic
+# waldrich-connect
+kdeconnect
+# waldrich-convert and waldrich-images (formats and converters)
+ffmpeg
+ghostscript
+imagemagick
+libheif
+libjxl
+librsvg
+poppler
+# waldrich-disks
+polkit
+# waldrich-dock
+plasma-desktop
+# waldrich-island
+bluez-utils
+networkmanager
+pipewire
+plasma-pa
+spectacle
+uv
+wireplumber

@@ -1,0 +1,311 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import os
+import shutil
+import stat
+import unittest
+
+from stubs import REPO, Sandbox
+
+SCRIPT = "install.sh"
+VERSIONS = "qt6-base 6.9.1-1\nkwin 6.3.4-1\nplasma-workspace 6.3.4-1\nkcoreaddons 6.14.0-1\n"
+NEWER = VERSIONS.replace("6.9.1", "6.9.2")
+
+
+def sandbox_for_install(sb, siblings=("waldrich-island", "waldrich-dock", "vitro")):
+    """Stub the commands install.sh calls and build a fake parent dir of siblings."""
+    sb.stub("pacman", stdout=VERSIONS, responses={"-T": ("", 0)})
+    for name in ("git", "cmake", "systemctl", "notify-send", "pkill", "systemd-run", "sudo"):
+        sb.stub(name)
+    sb.stub("pgrep", rc=1)
+    write(sb.path("etc/arch-release"), "")
+    parent = os.path.join(sb.tmp, "parent")
+    os.makedirs(parent)
+    for name in siblings:
+        os.makedirs(os.path.join(parent, name))
+    return {"WALDRICH_HERE": REPO, "WALDRICH_PARENT": parent}
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+
+
+class InstallTest(unittest.TestCase):
+    def test_dry_run_lists_everything(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            r = sb.run(SCRIPT, "--dry-run", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            positions = [r.stdout.find(n) for n in
+                         ("waldrich-calculator", "waldrich-firewall", "waldrich-island",
+                          "waldrich-dock", "vitro")]
+            self.assertTrue(all(p >= 0 for p in positions), r.stdout)
+            self.assertEqual(positions, sorted(positions), r.stdout)
+            self.assertIn("waldrich-disks", r.stdout)  # the Disks note
+            self.assertEqual(sb.calls("cmake"), [])
+
+    def test_missing_deps_stops(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            sb.stub("pacman", stdout=VERSIONS, responses={"-T": ("foo\n", 127)})
+            r = sb.run(SCRIPT, env=env)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("sudo pacman -S --needed foo", r.stdout + r.stderr)
+            self.assertEqual(sb.calls("cmake"), [])
+
+    def test_clones_missing_sibling(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb, siblings=("waldrich-island", "vitro"))
+            r = sb.run(SCRIPT, "--dry-run", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("git clone https://github.com/jvwaldrich0/waldrich-dock.git", r.stdout)
+            self.assertNotIn("waldrich-island.git", r.stdout)
+
+    def test_rebuild_noop_when_equal(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            write(sb.path("var/lib/waldrich/rebuild-stamp"), VERSIONS)
+            write(sb.path("home/.local/state/waldrich/built-against"), VERSIONS)
+            r = sb.run(SCRIPT, "--rebuild", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(r.stdout + r.stderr, "")
+            self.assertEqual(sb.calls("notify-send"), [])
+            self.assertEqual(sb.calls("cmake"), [])
+
+    def test_rebuild_noop_without_stamp(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            r = sb.run(SCRIPT, "--rebuild", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(sb.calls("notify-send"), [])
+
+    def test_rebuild_runs_when_different(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            write(sb.path("var/lib/waldrich/rebuild-stamp"), NEWER)
+            write(sb.path("home/.local/state/waldrich/built-against"), VERSIONS)
+            r = sb.run(SCRIPT, "--rebuild", "--dry-run", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            for step in ("waldrich-calculator", "waldrich-island", "waldrich-dock", "vitro"):
+                self.assertIn(step, r.stdout)
+            titles = [c[2] for c in sb.calls("notify-send")]
+            self.assertIn("Rebuilding Waldrich", titles)
+            self.assertIn("Waldrich is up to date", titles)
+
+    def test_rebuild_failure_notifies_and_returns_1(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            sb.stub("cmake", rc=1)
+            write(sb.path("var/lib/waldrich/rebuild-stamp"), NEWER)
+            write(sb.path("home/.local/state/waldrich/built-against"), VERSIONS)
+            # the apps are not checked out in the test repo, so the first step fails
+            r = sb.run(SCRIPT, "--rebuild", env=env)
+            self.assertEqual(r.returncode, 1)
+            last = sb.calls("notify-send")[-1]
+            self.assertEqual(last[2], "Waldrich rebuild failed")
+            self.assertIn("waldrich-calculator", last[3])
+            self.assertIn("rebuild.log", last[3])
+            with open(sb.path("home/.local/state/waldrich/built-against")) as f:
+                self.assertEqual(f.read(), VERSIONS)  # a failed rebuild never records itself as built
+
+    def test_env_file_idempotent(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            apps = sb.path("home/.local/share/applications")
+            write(os.path.join(apps, "waldrich-island.desktop"), "[Desktop Entry]\nName=Island\n")
+            write(os.path.join(apps, "lu.waldrich.dock.desktop"), "[Desktop Entry]\nName=Dock\n")
+            r = sb.run(SCRIPT, "--setup-only", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            envfile = sb.path("home/.config/plasma-workspace/env/waldrich.sh")
+            with open(envfile) as f:
+                first = f.read()
+            self.assertEqual(first.count('prepend QT_PLUGIN_PATH '), 1)
+            self.assertEqual(first.count('prepend QML_IMPORT_PATH '), 1)
+            self.assertIn("$HOME/.local/lib/plugins", first)
+            self.assertIn("$HOME/.local/lib/qml", first)
+            mtime = os.stat(envfile).st_mtime_ns
+            with open(sb.path("home/.local/share/waldrich/install-path")) as f:
+                self.assertEqual(f.read().strip(), os.path.join(REPO, "install.sh"))
+            for unit in ("waldrich-rebuild.path", "waldrich-rebuild.service"):
+                self.assertTrue(os.path.exists(sb.path("home/.config/systemd/user", unit)))
+            autostart = sb.path("home/.config/autostart/waldrich-island.desktop")
+            self.assertTrue(os.path.exists(autostart))
+            self.assertTrue(os.path.exists(sb.path("home/.config/autostart/lu.waldrich.dock.desktop")))
+            write(autostart, "[Desktop Entry]\nName=Mine\n")
+
+            r = sb.run(SCRIPT, "--setup-only", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(envfile) as f:
+                self.assertEqual(f.read(), first)
+            self.assertEqual(os.stat(envfile).st_mtime_ns, mtime)
+            with open(autostart) as f:
+                self.assertEqual(f.read(), "[Desktop Entry]\nName=Mine\n")
+            enables = [c for c in sb.calls("systemctl") if "enable" in c]
+            self.assertTrue(all(c[:2] == ["--user", "enable"] for c in enables))
+
+    def test_env_file_works_when_sourced(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            sb.run(SCRIPT, "--setup-only", env=env)
+            envfile = sb.path("home/.config/plasma-workspace/env/waldrich.sh")
+            import subprocess
+            out = subprocess.run(
+                ["bash", "-c", f'HOME=/h QT_PLUGIN_PATH=/x; unset QML_IMPORT_PATH; . {envfile}; . {envfile}; '
+                               'echo "$QT_PLUGIN_PATH $QML_IMPORT_PATH"'],
+                capture_output=True, text=True).stdout.strip()
+            self.assertEqual(out, "/h/.local/lib/plugins:/x /h/.local/lib/qml")
+
+    def test_system_dry_run_installs_root_parts(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            r = sb.run(SCRIPT, "--system", "--dry-run", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            out = r.stdout
+            self.assertIn("sudo pacman -S --needed", out)
+            self.assertIn("pacman-contrib", out)
+            self.assertIn("/usr/local/bin/waldrich-rollback", out)
+            self.assertIn("/usr/local/libexec/waldrich/mark-rebuild", out)
+            self.assertIn("/etc/pacman.d/hooks/95-waldrich-paccache.hook", out)
+            self.assertIn("install -dm755 /var/lib/waldrich", out)
+            self.assertEqual(sb.calls("sudo"), [])
+
+    def test_remove_dry_run(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            r = sb.run(SCRIPT, "--remove", "--dry-run", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("--remove", r.stdout)
+            self.assertIn("install_manifest.txt", r.stdout)
+            self.assertIn("xargs -d '\\n' rm -f --", r.stdout)
+            self.assertIn("waldrich.sh", r.stdout)
+
+    def test_two_modes_are_refused(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            r = sb.run(SCRIPT, "--update", "--remove", env=env)
+            self.assertEqual(r.returncode, 2)
+
+    def test_rebuild_restarts_through_systemd_run(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            sb.stub("pgrep", rc=0)  # both apps are running
+            write(sb.path("var/lib/waldrich/rebuild-stamp"), NEWER)
+            write(sb.path("home/.local/state/waldrich/built-against"), VERSIONS)
+            r = sb.run(SCRIPT, "--rebuild", "--dry-run", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            for app in ("waldrich-island", "waldrichdock"):
+                self.assertIn(f"systemd-run --user --collect --unit=waldrich-restart-{app} "
+                              f"--setenv=QT_PLUGIN_PATH --setenv=QML_IMPORT_PATH "
+                              f"-- {sb.path('home')}/.local/bin/{app}", r.stdout)
+                self.assertIn(f"wait until {app} has exited", r.stdout)
+            self.assertNotIn("setsid", r.stdout)
+
+    def test_rebuild_fails_when_restart_fails(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            here = os.path.join(sb.tmp, "here")
+            fake_ok = "#!/usr/bin/env bash\nexit 0\n"
+            for app in ("calculator connect shot tasks keepass monitor images notepad markdown archive "
+                        "clock calendar contacts logs cleaner convert store backup network games "
+                        "firewall").split():
+                write(os.path.join(here, f"waldrich-{app}", "install.sh"), fake_ok)
+                os.chmod(os.path.join(here, f"waldrich-{app}", "install.sh"), 0o755)
+            vitro = os.path.join(env["WALDRICH_PARENT"], "vitro", "install.sh")
+            write(vitro, fake_ok)
+            os.chmod(vitro, 0o755)
+            env["WALDRICH_HERE"] = here
+            # the island runs before the rebuild (first pgrep answers 0) and is gone afterwards
+            pgrep = os.path.join(sb.bin, "pgrep")
+            write(pgrep, '#!/usr/bin/env bash\nm=%s/seen\n'
+                  '[[ ! -e $m ]] && { touch "$m"; exit 0; }\nexit 1\n' % sb.bin)
+            os.chmod(pgrep, 0o755)
+            sb.stub("systemd-run", rc=1)
+            write(sb.path("var/lib/waldrich/rebuild-stamp"), NEWER)
+            write(sb.path("home/.local/state/waldrich/built-against"), VERSIONS)
+            r = sb.run(SCRIPT, "--rebuild", env=env)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertEqual(len(sb.calls("systemd-run")), 1)
+            last = sb.calls("notify-send")[-1]
+            self.assertEqual(last[2], "Waldrich rebuild failed")
+            self.assertIn("waldrich-island", last[3])
+
+    def test_update_stops_on_dirty_submodule(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            sb.stub("git", stdout="waldrich-notepad\n")
+            r = sb.run(SCRIPT, "--update", env=env)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("waldrich-notepad", r.stderr)
+            self.assertFalse(any("pull" in c or "update" in c for c in sb.calls("git")))
+
+    def test_update_follows_submodule_branches(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            r = sb.run(SCRIPT, "--update", "--dry-run", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("submodule update --init --remote --merge", r.stdout)
+
+    def test_platform_check(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            os.remove(sb.path("etc/arch-release"))
+            r = sb.run(SCRIPT, env=env)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("not Arch", r.stderr)
+            write(sb.path("etc/arch-release"), "")
+            sb.stub("pacman", stdout="plasma-workspace 5.27.1-1\n", responses={"-T": ("", 0)})
+            r = sb.run(SCRIPT, env=env)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("needs Plasma 6", r.stderr)
+            self.assertEqual(sb.calls("cmake"), [])
+
+    def test_missing_runtime_dep_only_warns(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            script = os.path.join(sb.bin, "pacman")
+            with open(script, "w") as f:
+                f.write('#!/usr/bin/env bash\n'
+                        'if [[ $1 == -T ]]; then for a in "${@:2}"; do '
+                        '[[ $a == restic ]] && { echo restic; rc=127; }; done; exit "${rc:-0}"; fi\n'
+                        f'printf %b {VERSIONS!r}\n')
+            os.chmod(script, os.stat(script).st_mode | stat.S_IXUSR)
+            # the apps are not checked out in the test repo, so the install stops at the first one,
+            # but only after the deps check let it through
+            r = sb.run(SCRIPT, env=env)
+            self.assertIn("Optional packages missing: restic", r.stderr)
+            self.assertNotIn("Missing packages", r.stderr)
+            self.assertIn("== waldrich-calculator", r.stdout)  # the build was reached
+
+    def test_deps_file_missing_is_an_error(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            lone = os.path.join(sb.tmp, "lone")
+            os.makedirs(lone)
+            shutil.copy(os.path.join(REPO, "install.sh"), lone)
+            r = sb.run(os.path.join(lone, "install.sh"), env=env)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("Cannot read", r.stderr)
+            self.assertEqual(sb.calls("cmake"), [])
+
+    def test_remove_goes_on_after_a_failing_app(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            here = os.path.join(sb.tmp, "here")
+            app = os.path.join(here, "waldrich-calculator")
+            os.makedirs(app)
+            write(os.path.join(app, "install.sh"), "#!/usr/bin/env bash\nexit 1\n")
+            os.chmod(os.path.join(app, "install.sh"), 0o755)
+            env["WALDRICH_HERE"] = here
+            envfile = sb.path("home/.config/plasma-workspace/env/waldrich.sh")
+            write(envfile, "x\n")
+            write(sb.path("home/.config/autostart/waldrich-island.desktop"), "x\n")
+            r = sb.run(SCRIPT, "--remove", env=env)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("failed", r.stderr)
+            self.assertFalse(os.path.exists(envfile))
+            self.assertFalse(os.path.exists(sb.path("home/.config/autostart/waldrich-island.desktop")))
+
+
+if __name__ == "__main__":
+    unittest.main()
