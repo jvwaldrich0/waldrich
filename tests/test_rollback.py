@@ -231,6 +231,45 @@ class RollbackTest(unittest.TestCase):
                 "https://archive.archlinux.org/packages/b/bar/"
                 "bar-1:1-1-x86_64.pkg.tar.zst"]])
 
+    def test_etc_mv_failure_is_reported(self):
+        with Sandbox() as sb:
+            sb.stub("pacman", stdout="a 1-1\n", responses=QUIET)
+            sb.stub("mv", rc=1)
+            make_checkpoint(sb, "20260101T000000Z", "a 1-1\n",
+                            etc={"x.conf": "saved\n"})
+            os.makedirs(sb.path("etc"))
+            with open(sb.path("etc", "x.conf"), "w") as f:
+                f.write("changed\n")
+            r = sb.run(SCRIPT, "--etc", input="y\n")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("FAILED", r.stderr)
+            self.assertNotIn("Done.", r.stdout)
+            with open(sb.path("etc", "x.conf")) as f:
+                self.assertEqual(f.read(), "changed\n")
+
+    def test_etc_partial_restore_exits_nonzero(self):
+        with Sandbox() as sb:
+            sb.stub("pacman", stdout="a 1-1\n", responses=QUIET)
+            d = make_checkpoint(sb, "20260101T000000Z", "a 1-1\n",
+                                etc={"x.conf": "saved\n"})
+            base = os.path.join(sb.tmp, "etcsrc-20260101T000000Z")
+            os.makedirs(os.path.join(base, "etc", "sub"))
+            with open(os.path.join(base, "etc", "sub", "y.conf"), "w") as f:
+                f.write("saved\n")
+            subprocess.run(["tar", "--zstd", "-C", base, "-cf",
+                            os.path.join(d, "etc.tar.zst"), "etc"], check=True)
+            os.makedirs(sb.path("etc"))
+            os.makedirs(sb.path("elsewhere"))
+            os.symlink("../elsewhere", sb.path("etc", "sub"))
+            with open(sb.path("etc", "x.conf"), "w") as f:
+                f.write("changed\n")
+            r = sb.run(SCRIPT, "--etc", input="y\n")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertNotIn("Done.", r.stdout)
+            with open(sb.path("etc", "x.conf")) as f:
+                self.assertEqual(f.read(), "saved\n")
+            self.assertEqual(os.listdir(sb.path("elsewhere")), [])
+
     def test_etc_untouched_without_flag(self):
         with Sandbox() as sb:
             sb.stub("pacman", stdout="a 1-1\n", responses=QUIET)

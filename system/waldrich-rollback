@@ -161,11 +161,22 @@ restore_etc() {
             rc=1
             continue
         fi
-        mkdir -p -- "$(dirname "$dest")"
-        if [ -e "$dest" ] || [ -L "$dest" ]; then
-            mv -- "$dest" "$dest.waldrich-rollback"
+        if ! mkdir -p -- "$(dirname "$dest")"; then
+            echo "waldrich-rollback: skipped /$rel: cannot create its directory" >&2
+            rc=1
+            continue
         fi
-        cp -a -- "$tmp/$rel" "$dest"
+        if [ -e "$dest" ] || [ -L "$dest" ]; then
+            if ! mv -T -- "$dest" "$dest.waldrich-rollback"; then
+                echo "waldrich-rollback: skipped /$rel: cannot back up the current file" >&2
+                rc=1
+                continue
+            fi
+        fi
+        if ! cp -a -- "$tmp/$rel" "$dest"; then
+            echo "waldrich-rollback: failed to restore /$rel" >&2
+            rc=1
+        fi
     done
     umask "$old_umask"
     return "$rc"
