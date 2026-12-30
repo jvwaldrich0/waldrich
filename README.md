@@ -76,6 +76,19 @@ sudo waldrich-rollback --etc     # also restore the /etc files that differ
 
 `<id>` is a checkpoint name from `--list`. Rollback shows the plan and asks before it changes anything. Packages missing from the cache are offered from the Arch Linux Archive, only if you agree. Any package that cannot be found is listed and skipped. Each `/etc` file it replaces is first saved as `<file>.waldrich-rollback`. A rollback is a pacman transaction too, so it leaves a checkpoint of its own.
 
+## CI
+
+Every repo builds and runs its fast tests on GitHub Actions, for each pull request and each push to `main`. The shared workflow is `.github/workflows/app.yml` and the work is done by `ci/build.sh`, in an Arch Linux container. A test that cannot run there is skipped in the repo's `.github/ci.env`, with the reason.
+
+To run the same build on your machine, you need Docker running:
+
+```sh
+ci/local.sh <repo>                 # for example: ci/local.sh waldrich-calculator
+ci/local.sh --rebuild-image <repo> # rebuild the container image first
+```
+
+The repo is mounted read-only, and the build happens inside the container. The first run builds the image `waldrich-ci:latest`, which is rebuilt when `system/deps-build.txt` changes.
+
 ## Update (for maintainers)
 
 Users run `./install.sh --update`. This section is for maintainers who pin the submodules.

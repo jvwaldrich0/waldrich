@@ -14,11 +14,15 @@ Waldrich is a distribution built on Arch Linux and KDE Plasma. Its interface is 
 ## Steps
 
 1. **Rename to Waldrich.** Done (`docs/superpowers/plans/2026-12-29-waldrich-rename.md`).
-2. **Install from GitHub, made safe:**
+2. **Install from GitHub, made safe.** Done (PR #59):
    - A single install script that clones, builds and configures everything.
    - A pacman hook that rebuilds Waldrich when KDE/Qt are updated. The 6.8.3 → 6.8.4 update broke the dock and the island.
    - Light rollback instead of snapshots: a checkpoint of the package list and `/etc` before each pacman transaction (the 5 newest kept), the pacman cache keeping 2 versions of each package, and `waldrich-rollback` to return to a checkpoint. This machine's root is ext4 with 17 GB free, so full snapshots do not fit here.
-3. **Essential CI:** build and fast tests on an Arch container for each repo.
+3. **Essential CI.** Done. Each repo builds and runs its fast tests on an Arch container, for every PR and every push to `main`:
+   - One shared workflow (`.github/workflows/app.yml`) and one script (`ci/build.sh`) in the superproject. Each of the 26 repos has a 9-line caller. The build and the tests run as an unprivileged user, with a D-Bus session, the UTC time zone and ccache.
+   - `ci/local.sh <repo>` runs the same build in Docker on this machine.
+   - Tests skipped, each with its reason in the repo's `.github/ci.env`: Firewall `service` (needs user namespaces) and Dock `scriptguardtest` (needs a GPU).
+   - Known follow-ups: Vitro has no `enable_testing()`, so its tests never run. The Dock's test scripts hardcode a Fedora `lib64` QML path. The island takes about 13 minutes on a cold cache (about 5 warm).
 4. **A single appearance definition.** The theme, the island, the dock and third-party themes all read from it, and change live.
 5. **Settings app** (Advanced section and the curated front), together with a **first-run assistant**:
    - light/dark mode
