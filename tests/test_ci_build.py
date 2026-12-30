@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import os
+import time
 import stat
 import unittest
 
@@ -134,6 +135,7 @@ class BuildTest(unittest.TestCase):
             sb.stub("id", rc=1)
             sb.stub("useradd")
             sb.stub("chown")
+            sb.stub("pkill")
             sb.stub("runuser", passthrough=True)
             repo = make_repo(sb)
             localtime = os.path.join(sb.tmp, "localtime")
@@ -147,12 +149,13 @@ class BuildTest(unittest.TestCase):
             for argv in sb.calls("runuser"):
                 self.assertEqual(argv[:3], ["-u", "builder", "--"])
             self.assertTrue(os.path.islink(localtime))
+            self.assertEqual(sb.calls("pkill"), [["-KILL", "-u", "builder"]])
 
     def test_root_default_ccache_dir_is_builders(self):
         with Sandbox() as sb:
             stub_tools(sb)
             sb.stub("id", rc=1)
-            for tool in ("useradd", "chown", "mkdir", "chmod"):
+            for tool in ("useradd", "chown", "mkdir", "chmod", "pkill"):
                 sb.stub(tool)
             sb.stub("runuser", passthrough=True)
             repo = make_repo(sb)
@@ -186,6 +189,21 @@ class BuildTest(unittest.TestCase):
             r = sb.run(SCRIPT, repo, env=env_for(WALDRICH_CI_NO_INSTALL="1"))
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(sb.calls("dbus-run-session")[0][:2], ["--", "ctest"])
+
+    def test_leftover_process_does_not_hang_the_step(self):
+        # A test that leaves a background process holding stdout must not keep the job waiting.
+        with Sandbox() as sb:
+            stub_tools(sb)
+            with open(os.path.join(sb.bin, "ctest"), "w") as f:
+                f.write("#!/usr/bin/env bash\n(sleep 8) &\n"
+                        "echo '100% tests passed, 0 tests failed out of 3'\n")
+            os.chmod(os.path.join(sb.bin, "ctest"), 0o755)
+            repo = make_repo(sb)
+            start = time.monotonic()
+            r = sb.run(SCRIPT, repo, env=env_for(WALDRICH_CI_NO_INSTALL="1"))
+            self.assertLess(time.monotonic() - start, 6)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("tests 3/3", r.stdout)
 
     def test_ccache_launcher_flags(self):
         with Sandbox() as sb:

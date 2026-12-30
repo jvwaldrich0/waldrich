@@ -122,9 +122,19 @@ if [[ -f CMakeLists.txt ]]; then
         read -r -a target_list <<<"$targets"
         step "build tests" "${run[@]}" cmake --build build-ci -j"$jobs" --target "${target_list[@]}"
     fi
+    # ctest writes to a file, not to a pipe: a test that leaves a background process behind
+    # (the dock's nested kwin) would otherwise hold the pipe open and hang the job after the
+    # tests passed. tail shows the log as it grows.
+    tail -n +1 -f "$log" &
+    tailpid=$!
     "${run[@]}" dbus-run-session -- ctest --test-dir build-ci --output-on-failure --timeout 300 \
-        ${CI_SKIP_TESTS:+-E "$CI_SKIP_TESTS"} 2>&1 | tee "$log"
-    rc=${PIPESTATUS[0]}
+        ${CI_SKIP_TESTS:+-E "$CI_SKIP_TESTS"} >"$log" 2>&1 </dev/null
+    rc=$?
+    sleep 1
+    kill "$tailpid" 2>/dev/null
+    wait "$tailpid" 2>/dev/null
+    # Whatever the tests left running is not needed any more.
+    if [[ ${#run[@]} -gt 0 ]]; then pkill -KILL -u builder || true; fi
     line="$(grep -E 'tests passed' "$log" | tail -1)"
     total="$(sed -nE 's/.*out of ([0-9]+).*/\1/p' <<<"$line")"
     failed="$(sed -nE 's/.*passed, ([0-9]+) tests? failed.*/\1/p' <<<"$line")"
