@@ -13,11 +13,15 @@ if [[ ${1:-} == --rebuild-image ]]; then rebuild=1; shift; fi
 repo_arg="${1:?usage: local.sh [--rebuild-image] <repo-dir>}"
 repo="$(cd "$repo_arg" && pwd)"
 
-if [[ $rebuild == 1 ]] || ! docker image inspect "$image" >/dev/null 2>&1; then
-    docker build -t "$image" -f "$here/Dockerfile" "$super"
+# The image is labelled with the hash of the package list and rebuilt when the list changes.
+deps_hash="$(sha256sum "$super/system/deps-build.txt" | cut -d' ' -f1)"
+have_hash="$(docker image inspect -f '{{index .Config.Labels "waldrich.deps-sha256"}}' "$image" 2>/dev/null || true)"
+if [[ $rebuild == 1 || $have_hash != "$deps_hash" ]]; then
+    docker build -t "$image" --label "waldrich.deps-sha256=$deps_hash" -f "$here/Dockerfile" "$super"
 fi
 
-exec docker run --rm \
+# --init reaps orphaned child processes, as on GitHub's runners.
+exec docker run --rm --init \
     -v "$repo":/src:ro \
     -v "$super/ci":/ci:ro \
     -v "$super/system":/system:ro \

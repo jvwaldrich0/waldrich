@@ -3,7 +3,10 @@
 # Build one Waldrich repo and run its fast tests. Used by GitHub Actions and ci/local.sh.
 # Usage: ci/build.sh <repo-dir>
 # Env: WALDRICH_CI_NO_INSTALL=1 skips the base package install (the image has it),
-#      WALDRICH_CI_INPLACE=1 builds in <repo-dir> instead of a copy, WORK sets the copy dir.
+#      WALDRICH_CI_INPLACE=1 builds in <repo-dir> instead of a copy, WORK sets the copy dir,
+#      CCACHE_DIR sets the ccache directory (the workflow caches it).
+#      WALDRICH_CI_UID and WALDRICH_CI_LOCALTIME exist only so the tests can fake root.
+# As root it installs packages, then builds and tests as the user "builder".
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,17 +25,37 @@ if [[ -n ${CI_SKIP_TESTS:-} && -z ${CI_SKIP_REASON:-} ]]; then
     exit 2
 fi
 
+# Running as root (the Actions container) means: install packages as root, then build and test
+# as an unprivileged "builder" user, because several tests fail only as root. The uid can be
+# overridden with WALDRICH_CI_UID so the tests can exercise both paths with stub commands.
+uid="${WALDRICH_CI_UID:-$(id -u)}"
+
 export QT_QPA_PLATFORM=offscreen
-HOME="$(mktemp -d)"
+export TZ=UTC
+tmphome="$(mktemp -d)"
+log="$(mktemp)"
+trap 'rm -rf "$tmphome" "$log"' EXIT
+HOME="$tmphome"
 export HOME
+
+localtime="${WALDRICH_CI_LOCALTIME:-/etc/localtime}"
+if [[ $uid -eq 0 && ! -e $localtime ]]; then
+    ln -sf /usr/share/zoneinfo/UTC "$localtime" 2>/dev/null || true
+fi
+
+# Whole words only, no globbing. A flag cannot contain spaces.
+extra_pkgs=()
+extra_flags=()
+read -r -a extra_pkgs <<<"${CI_PACKAGES:-}"
+read -r -a extra_flags <<<"${CI_CMAKE_FLAGS:-}"
 
 pkgs=()
 if [[ ${WALDRICH_CI_NO_INSTALL:-} != 1 ]]; then
     [[ -r $deps ]] || { echo "waldrich-ci: cannot read $deps" >&2; exit 2; }
     mapfile -t pkgs < <(awk '{ sub(/#.*/, ""); for (i = 1; i <= NF; i++) print $i }' "$deps")
+    pkgs+=(ccache dbus)
 fi
-# shellcheck disable=SC2206
-pkgs+=(${CI_PACKAGES:-})
+pkgs+=("${extra_pkgs[@]}")
 if [[ ${#pkgs[@]} -gt 0 ]]; then
     pacman -Syu --noconfirm --needed "${pkgs[@]}" || exit $?
 fi
@@ -45,35 +68,64 @@ else
     mkdir -p "$src"
     cp -a "$repo/." "$src/" || exit $?
 fi
+
+# run: command prefix for build, test and stats steps.
+run=()
+export CCACHE_DIR="${CCACHE_DIR:-$HOME/.ccache}"
+export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-1G}"
+mkdir -p "$CCACHE_DIR"
+if [[ $uid -eq 0 && ${WALDRICH_CI_INPLACE:-} != 1 ]]; then
+    id -u builder >/dev/null 2>&1 || useradd -m builder || exit $?
+    chown -R builder: "$src" "$CCACHE_DIR" || exit $?
+    run=(runuser -u builder -- env HOME=/home/builder)
+fi
 cd "$src" || exit 2
+
+launcher=()
+if command -v ccache >/dev/null 2>&1; then
+    launcher=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+fi
+
+# step <name> <command...>: run it, and on failure print the summary line and exit.
+step() {
+    local what="$1" code
+    shift
+    "$@"
+    code=$?
+    if [[ $code -ne 0 ]]; then
+        echo "waldrich-ci: $name FAILED at $what"
+        exit "$code"
+    fi
+}
 
 skipped="${CI_SKIP_TESTS:-none}"
 if [[ -f CMakeLists.txt ]]; then
-    # shellcheck disable=SC2086
-    cmake -S . -B build-ci -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON ${CI_CMAKE_FLAGS:-} || exit $?
+    step configure "${run[@]}" cmake -S . -B build-ci -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+        "${launcher[@]}" "${extra_flags[@]}"
     jobs="$(nproc)"
-    cmake --build build-ci -j"$jobs" || exit $?
+    step build "${run[@]}" cmake --build build-ci -j"$jobs"
     # Test executables are EXCLUDE_FROM_ALL in most repos: build every tst_* target too.
-    targets="$(cmake --build build-ci --target help | sed -nE 's/^\.\.\. (tst_[A-Za-z0-9_]+).*/\1/p' \
+    targets="$("${run[@]}" cmake --build build-ci --target help | sed -nE 's/^\.\.\. (tst_[A-Za-z0-9_]+).*/\1/p' \
         | grep -Ev '_(autogen|autogen_timestamp_deps|qmlimportscan|qmlpreview|qmllint|qmllint_json|qmllint_module|qmlcachegen|other_files|resources)$' \
         | sort -u | tr '\n' ' ')"
     if [[ -n $targets ]]; then
-        # shellcheck disable=SC2086
-        cmake --build build-ci -j"$jobs" --target $targets || exit $?
+        read -r -a target_list <<<"$targets"
+        step "build tests" "${run[@]}" cmake --build build-ci -j"$jobs" --target "${target_list[@]}"
     fi
-    log="$(mktemp)"
-    ctest --test-dir build-ci --output-on-failure --timeout 300 ${CI_SKIP_TESTS:+-E "$CI_SKIP_TESTS"} 2>&1 | tee "$log"
+    "${run[@]}" dbus-run-session -- ctest --test-dir build-ci --output-on-failure --timeout 300 \
+        ${CI_SKIP_TESTS:+-E "$CI_SKIP_TESTS"} 2>&1 | tee "$log"
     rc=${PIPESTATUS[0]}
     line="$(grep -E 'tests passed' "$log" | tail -1)"
     total="$(sed -nE 's/.*out of ([0-9]+).*/\1/p' <<<"$line")"
     failed="$(sed -nE 's/.*passed, ([0-9]+) tests? failed.*/\1/p' <<<"$line")"
     total="${total:-0}"
     passed=$((total - ${failed:-0}))
+    if [[ ${#launcher[@]} -gt 0 ]]; then "${run[@]}" ccache -s || true; fi
 elif [[ -f test_install.py ]]; then
-    python3 test_install.py; rc=$?
+    "${run[@]}" python3 test_install.py; rc=$?
     total=1; passed=$((rc == 0 ? 1 : 0))
 elif [[ -d tests ]] || compgen -G 'test_*.py' >/dev/null; then
-    python3 -m unittest discover; rc=$?
+    "${run[@]}" python3 -m unittest discover; rc=$?
     total=1; passed=$((rc == 0 ? 1 : 0))
 else
     rc=0; total=0; passed=0

@@ -25,11 +25,13 @@ class Sandbox:
         shutil.rmtree(self.tmp, ignore_errors=True)
         return False
 
-    def stub(self, name, stdout="", rc=0, responses=None):
+    def stub(self, name, stdout="", rc=0, responses=None, passthrough=False):
         """Write an executable stub: prints stdout, logs argv, exits rc.
 
         responses maps the first argument to (stdout, rc), overriding the
         defaults for calls whose first argument matches.
+        passthrough=True makes the stub log argv, then run the command after
+        the first "--" argument (like runuser or dbus-run-session would).
         """
         path = os.path.join(self.bin, name)
         cases = ""
@@ -49,6 +51,9 @@ class Sandbox:
                 'case "${1-}" in\n'
                 f"{cases}"
                 "esac\n"
+                + ('while [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done\n'
+                   'shift\nexec "$@"\n' if passthrough else "")
+                +
                 f"cat {shlex.quote(default)}\n"
                 f"exit {int(rc)}\n"
             )
