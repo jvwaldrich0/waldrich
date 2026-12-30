@@ -254,6 +254,7 @@ do_update() {
 # cgroup (the oneshot unit kills its children when it ends). Failures go to restart_failed.
 restart_apps() {
     local p i
+    local env=(--setenv=QT_PLUGIN_PATH --setenv=QML_IMPORT_PATH) # bare form: copy the value from here
     restart_failed=()
     for p in "$@"; do soft pkill -x "$p"; done
     for p in "$@"; do
@@ -261,8 +262,10 @@ restart_apps() {
         for ((i = 0; i < 50; i++)); do pgrep -x "$p" > /dev/null || break; sleep 0.1; done
     done
     for p in "$@"; do
-        if ((dry)); then echo "systemd-run --user --collect --unit=waldrich-restart-$p -- $HOME/.local/bin/$p"
-        elif ! systemd-run --user --collect --unit="waldrich-restart-$p" -- "$HOME/.local/bin/$p" > /dev/null; then
+        if ((dry)); then
+            echo "systemd-run --user --collect --unit=waldrich-restart-$p ${env[*]} -- $HOME/.local/bin/$p"
+        elif pgrep -x "$p" > /dev/null; then restart_failed+=("$p") # still alive: no second copy
+        elif ! systemd-run --user --collect --unit="waldrich-restart-$p" "${env[@]}" -- "$HOME/.local/bin/$p" > /dev/null; then
             restart_failed+=("$p")
         fi
     done

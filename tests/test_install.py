@@ -196,9 +196,39 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             for app in ("waldrich-island", "waldrichdock"):
                 self.assertIn(f"systemd-run --user --collect --unit=waldrich-restart-{app} "
+                              f"--setenv=QT_PLUGIN_PATH --setenv=QML_IMPORT_PATH "
                               f"-- {sb.path('home')}/.local/bin/{app}", r.stdout)
                 self.assertIn(f"wait until {app} has exited", r.stdout)
             self.assertNotIn("setsid", r.stdout)
+
+    def test_rebuild_fails_when_restart_fails(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            here = os.path.join(sb.tmp, "here")
+            fake_ok = "#!/usr/bin/env bash\nexit 0\n"
+            for app in ("calculator connect shot tasks keepass monitor images notepad markdown archive "
+                        "clock calendar contacts logs cleaner convert store backup network games "
+                        "firewall").split():
+                write(os.path.join(here, f"waldrich-{app}", "install.sh"), fake_ok)
+                os.chmod(os.path.join(here, f"waldrich-{app}", "install.sh"), 0o755)
+            vitro = os.path.join(env["WALDRICH_PARENT"], "vitro", "install.sh")
+            write(vitro, fake_ok)
+            os.chmod(vitro, 0o755)
+            env["WALDRICH_HERE"] = here
+            # the island runs before the rebuild (first pgrep answers 0) and is gone afterwards
+            pgrep = os.path.join(sb.bin, "pgrep")
+            write(pgrep, '#!/usr/bin/env bash\nm=%s/seen\n'
+                  '[[ ! -e $m ]] && { touch "$m"; exit 0; }\nexit 1\n' % sb.bin)
+            os.chmod(pgrep, 0o755)
+            sb.stub("systemd-run", rc=1)
+            write(sb.path("var/lib/waldrich/rebuild-stamp"), NEWER)
+            write(sb.path("home/.local/state/waldrich/built-against"), VERSIONS)
+            r = sb.run(SCRIPT, "--rebuild", env=env)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertEqual(len(sb.calls("systemd-run")), 1)
+            last = sb.calls("notify-send")[-1]
+            self.assertEqual(last[2], "Waldrich rebuild failed")
+            self.assertIn("waldrich-island", last[3])
 
     def test_update_stops_on_dirty_submodule(self):
         with Sandbox() as sb:
