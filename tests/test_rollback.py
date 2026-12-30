@@ -171,22 +171,61 @@ class RollbackTest(unittest.TestCase):
             self.assertIn("symlink", r.stderr)
             self.assertEqual(os.listdir(sb.path("elsewhere")), [])
 
-    def test_etc_recreated_parent_is_private(self):
+    def _etc_with_parents(self, sb, modes):
+        d = make_checkpoint(sb, "20260101T000000Z", "a 1-1\n")
+        base = os.path.join(sb.tmp, "etcsrc-20260101T000000Z")
+        for sub, mode in modes.items():
+            os.makedirs(os.path.join(base, "etc", sub))
+            with open(os.path.join(base, "etc", sub, "y.conf"), "w") as f:
+                f.write("saved\n")
+            os.chmod(os.path.join(base, "etc", sub), mode)
+        subprocess.run(["tar", "--zstd", "-C", base, "-cf",
+                        os.path.join(d, "etc.tar.zst"), "etc"], check=True)
+        for sub, mode in modes.items():
+            os.chmod(os.path.join(base, "etc", sub), 0o755)
+        os.makedirs(sb.path("etc"))
+
+    def test_etc_recreated_parent_keeps_checkpoint_mode(self):
         with Sandbox() as sb:
             sb.stub("pacman", stdout="a 1-1\n", responses=QUIET)
-            d = make_checkpoint(sb, "20260101T000000Z", "a 1-1\n")
-            base = os.path.join(sb.tmp, "etcsrc-20260101T000000Z")
-            os.makedirs(os.path.join(base, "etc", "sub"))
-            with open(os.path.join(base, "etc", "sub", "y.conf"), "w") as f:
-                f.write("saved\n")
-            subprocess.run(["tar", "--zstd", "-C", base, "-cf",
-                            os.path.join(d, "etc.tar.zst"), "etc"], check=True)
-            os.makedirs(sb.path("etc"))
+            self._etc_with_parents(sb, {"private": 0o700, "public": 0o755})
             r = sb.run(SCRIPT, "--etc", input="y\n")
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(os.stat(sb.path("etc", "sub")).st_mode & 0o777, 0o700)
-            with open(sb.path("etc", "sub", "y.conf")) as f:
+            self.assertEqual(os.stat(sb.path("etc", "private")).st_mode & 0o777, 0o700)
+            self.assertEqual(os.stat(sb.path("etc", "public")).st_mode & 0o777, 0o755)
+            with open(sb.path("etc", "private", "y.conf")) as f:
                 self.assertEqual(f.read(), "saved\n")
+
+    def test_second_etc_rollback_keeps_the_first_backup(self):
+        with Sandbox() as sb:
+            sb.stub("pacman", stdout="a 1-1\n", responses=QUIET)
+            make_checkpoint(sb, "20260101T000000Z", "a 1-1\n", etc={"x.conf": "saved\n"})
+            os.makedirs(sb.path("etc"))
+            with open(sb.path("etc", "x.conf"), "w") as f:
+                f.write("changed once\n")
+            self.assertEqual(sb.run(SCRIPT, "--etc", input="y\n").returncode, 0)
+            with open(sb.path("etc", "x.conf"), "w") as f:
+                f.write("changed twice\n")
+            r = sb.run(SCRIPT, "--etc", input="y\n")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(sb.path("etc", "x.conf.waldrich-rollback")) as f:
+                self.assertEqual(f.read(), "changed once\n")
+            with open(sb.path("etc", "x.conf.waldrich-rollback.20260101T000000Z")) as f:
+                self.assertEqual(f.read(), "changed twice\n")
+
+    def test_foreign_package_never_goes_to_the_archive(self):
+        with Sandbox() as sb:
+            sb.stub("pacman", stdout="a 2-1\nb 2-1\nforeigner 2-1\n",
+                    responses={"-U": ("", 0), "-R": ("", 0), "-Qqm": ("foreigner\n", 0)})
+            make_checkpoint(sb, "20260101T000000Z", "a 1-1\nb 1-1\nforeigner 1-1\n")
+            p = cache_file(sb, "a-1-1-x86_64.pkg.tar.zst")
+            r = sb.run(SCRIPT, input="y\ny\n")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("Fetch 1 missing packages", r.stdout)
+            self.assertIn("foreigner 1-1", r.stdout.split("Not found:", 1)[1])
+            self.assertEqual(installs(sb), [[
+                "-U", "--noconfirm", p,
+                "https://archive.archlinux.org/packages/b/b/b-1-1-x86_64.pkg.tar.zst"]])
 
     def test_install_failure_stops_everything(self):
         with Sandbox() as sb:

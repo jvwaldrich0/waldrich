@@ -32,6 +32,7 @@ list_ids() {
 
 # Read "name version" lines from a file or stdin into the named assoc array.
 declare -A SAVED=() NOW=()
+ID=""
 
 load_saved() {
     local name ver
@@ -149,11 +150,23 @@ symlinked_parent() {
     return 1
 }
 
+# Create each missing parent of $rel with the mode and owner it has in the checkpoint tree.
+make_parents() {
+    local tmp="$1" rel="$2" part path=""
+    local -a parts=()
+    IFS=/ read -r -a parts <<< "$(dirname "$rel")"
+    for part in "${parts[@]}"; do
+        [ -n "$part" ] || continue
+        path="${path:+$path/}$part"
+        [ -d "$ROOT/$path" ] && continue
+        install -d -m "$(stat -c %a "$tmp/$path")" -- "$ROOT/$path" || return 1
+        chown --reference="$tmp/$path" -- "$ROOT/$path" 2>/dev/null || true
+    done
+}
+
 restore_etc() {
-    local tmp="$1" rel dest old_umask rc=0
+    local tmp="$1" rel dest backup base n rc=0
     shift
-    old_umask="$(umask)"
-    umask 077
     for rel in "$@"; do
         dest="$ROOT/$rel"
         if symlinked_parent "$rel"; then
@@ -161,13 +174,19 @@ restore_etc() {
             rc=1
             continue
         fi
-        if ! mkdir -p -- "$(dirname "$dest")"; then
+        if ! make_parents "$tmp" "$rel"; then
             echo "waldrich-rollback: skipped /$rel: cannot create its directory" >&2
             rc=1
             continue
         fi
         if [ -e "$dest" ] || [ -L "$dest" ]; then
-            if ! mv -T -- "$dest" "$dest.waldrich-rollback"; then
+            backup="$dest.waldrich-rollback"
+            # never overwrite the backup of an earlier rollback
+            if [ -e "$backup" ] || [ -L "$backup" ]; then
+                base="$backup.$ID" backup="$base" n=2
+                while [ -e "$backup" ] || [ -L "$backup" ]; do backup="$base.$n"; n=$((n + 1)); done
+            fi
+            if ! mv -T -- "$dest" "$backup"; then
                 echo "waldrich-rollback: skipped /$rel: cannot back up the current file" >&2
                 rc=1
                 continue
@@ -178,7 +197,6 @@ restore_etc() {
             rc=1
         fi
     done
-    umask "$old_umask"
     return "$rc"
 }
 
@@ -209,6 +227,7 @@ main() {
         [ -n "$id" ] || die "No checkpoints found in $CHECKPOINTS"
     fi
     [[ "$id" =~ ^[0-9A-Za-z-]+$ ]] || die "bad checkpoint id: $id"
+    ID="$id"
     local dir="$CHECKPOINTS/$id"
     [ -r "$dir/packages" ] || die "No such checkpoint: $id"
 
@@ -290,14 +309,28 @@ main() {
     done
 
     if [ ${#missing[@]} -gt 0 ]; then
-        if ask "Fetch ${#missing[@]} missing packages from the Arch Linux Archive? [y/N]"; then
-            for name in "${missing[@]}"; do
-                files+=("$(archive_url "$name" "${SAVED[$name]}")")
-            done
-        else
-            for name in "${missing[@]}"; do
-                missing_names+=("  $name ${SAVED[$name]}")
-            done
+        # foreign packages (AUR, local builds) are not in the Archive: never ask it for them
+        local foreign fetch=()
+        foreign="$(pacman -Qqm 2>/dev/null || true)"
+        for name in "${missing[@]}"; do
+            if grep -qxF -- "$name" <<< "$foreign"; then
+                missing_names+=("  $name ${SAVED[$name]} (foreign package)")
+            else
+                fetch+=("$name")
+            fi
+        done
+        if [ ${#fetch[@]} -gt 0 ]; then
+            if ask "Fetch ${#fetch[@]} missing packages from the Arch Linux Archive? [y/N]"; then
+                for name in "${fetch[@]}"; do
+                    files+=("$(archive_url "$name" "${SAVED[$name]}")")
+                done
+            else
+                for name in "${fetch[@]}"; do
+                    missing_names+=("  $name ${SAVED[$name]}")
+                done
+            fi
+        fi
+        if [ ${#missing_names[@]} -gt 0 ]; then
             echo "Not found:"
             printf '%s\n' "${missing_names[@]}"
         fi
