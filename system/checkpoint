@@ -51,6 +51,6 @@ prune() {
 }
 
 if ! take_checkpoint; then
-    echo "waldrich: checkpoint skipped: could not write to $CHECKPOINTS"
+    echo "waldrich: checkpoint skipped: could not write to $CHECKPOINTS" || true
 fi
 exit 0
