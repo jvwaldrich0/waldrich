@@ -32,7 +32,14 @@ take_checkpoint() {
 save_into() {
     local dir="$1" reason=""
     pacman -Q > "$dir/packages" || return 1
-    tar --zstd -C "$ROOT/" -cf "$dir/etc.tar.zst" etc || return 1
+    local rc=0
+    tar --zstd -C "$ROOT/" -cf "$dir/etc.tar.zst" etc || rc=$?
+    if [ "$rc" -eq 1 ]; then
+        # 1 means a file changed while it was read: the archive is still usable
+        echo "waldrich: a file in /etc changed while the checkpoint was written" >&2 || true
+    elif [ "$rc" -ne 0 ]; then
+        return 1
+    fi
     if [ -r "/proc/$PPID/cmdline" ]; then
         reason="$(tr '\0' ' ' < "/proc/$PPID/cmdline" 2>/dev/null || true)"
     fi

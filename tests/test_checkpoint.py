@@ -34,6 +34,36 @@ class CheckpointTest(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(os.stat(d).st_mode), 0o700)
             self.assertTrue(os.path.exists(os.path.join(d, "reason")))
 
+    def fake_tar(self, sb, rc):
+        path = os.path.join(sb.bin, "tar")
+        with open(path, "w") as f:
+            f.write('#!/usr/bin/env bash\n'
+                    'while [ $# -gt 0 ]; do [ "$1" = -cf ] && { echo data > "$2"; break; }; shift; done\n'
+                    f'exit {rc}\n')
+        os.chmod(path, 0o755)
+
+    def test_tar_rc1_keeps_the_checkpoint_with_a_warning(self):
+        with Sandbox() as sb:
+            sb.stub("pacman", stdout=PKGS)
+            os.makedirs(sb.path("etc"))
+            self.fake_tar(sb, 1)
+            r = sb.run(SCRIPT)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("changed", r.stderr)
+            dirs = os.listdir(self.cpdir(sb))
+            self.assertEqual(len(dirs), 1)
+            self.assertTrue(os.path.exists(os.path.join(self.cpdir(sb), dirs[0], "etc.tar.zst")))
+
+    def test_tar_rc2_fails_the_checkpoint_but_exits_zero(self):
+        with Sandbox() as sb:
+            sb.stub("pacman", stdout=PKGS)
+            os.makedirs(sb.path("etc"))
+            self.fake_tar(sb, 2)
+            r = sb.run(SCRIPT)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("checkpoint skipped", r.stdout)
+            self.assertEqual(os.listdir(self.cpdir(sb)), [])
+
     def test_keeps_five(self):
         with Sandbox() as sb:
             sb.stub("pacman", stdout=PKGS)
