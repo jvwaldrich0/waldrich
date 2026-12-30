@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import os
+import shutil
+import stat
 import unittest
 
 from stubs import REPO, Sandbox
@@ -12,9 +14,10 @@ NEWER = VERSIONS.replace("6.9.1", "6.9.2")
 def sandbox_for_install(sb, siblings=("waldrich-island", "waldrich-dock", "vitro")):
     """Stub the commands install.sh calls and build a fake parent dir of siblings."""
     sb.stub("pacman", stdout=VERSIONS, responses={"-T": ("", 0)})
-    for name in ("git", "cmake", "systemctl", "notify-send", "pkill", "setsid", "sudo"):
+    for name in ("git", "cmake", "systemctl", "notify-send", "pkill", "systemd-run", "sudo"):
         sb.stub(name)
     sb.stub("pgrep", rc=1)
+    write(sb.path("etc/arch-release"), "")
     parent = os.path.join(sb.tmp, "parent")
     os.makedirs(parent)
     for name in siblings:
@@ -45,7 +48,7 @@ class InstallTest(unittest.TestCase):
     def test_missing_deps_stops(self):
         with Sandbox() as sb:
             env = sandbox_for_install(sb)
-            sb.stub("pacman", responses={"-T": ("foo\n", 127)})
+            sb.stub("pacman", stdout=VERSIONS, responses={"-T": ("foo\n", 127)})
             r = sb.run(SCRIPT, env=env)
             self.assertEqual(r.returncode, 1)
             self.assertIn("sudo pacman -S --needed foo", r.stdout + r.stderr)
@@ -103,6 +106,8 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(last[2], "Waldrich rebuild failed")
             self.assertIn("waldrich-calculator", last[3])
             self.assertIn("rebuild.log", last[3])
+            with open(sb.path("home/.local/state/waldrich/built-against")) as f:
+                self.assertEqual(f.read(), VERSIONS)  # a failed rebuild never records itself as built
 
     def test_env_file_idempotent(self):
         with Sandbox() as sb:
@@ -172,6 +177,7 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("--remove", r.stdout)
             self.assertIn("install_manifest.txt", r.stdout)
+            self.assertIn("xargs -d '\\n' rm -f --", r.stdout)
             self.assertIn("waldrich.sh", r.stdout)
 
     def test_two_modes_are_refused(self):
@@ -179,6 +185,96 @@ class InstallTest(unittest.TestCase):
             env = sandbox_for_install(sb)
             r = sb.run(SCRIPT, "--update", "--remove", env=env)
             self.assertEqual(r.returncode, 2)
+
+    def test_rebuild_restarts_through_systemd_run(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            sb.stub("pgrep", rc=0)  # both apps are running
+            write(sb.path("var/lib/waldrich/rebuild-stamp"), NEWER)
+            write(sb.path("home/.local/state/waldrich/built-against"), VERSIONS)
+            r = sb.run(SCRIPT, "--rebuild", "--dry-run", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            for app in ("waldrich-island", "waldrichdock"):
+                self.assertIn(f"systemd-run --user --collect --unit=waldrich-restart-{app} "
+                              f"-- {sb.path('home')}/.local/bin/{app}", r.stdout)
+                self.assertIn(f"wait until {app} has exited", r.stdout)
+            self.assertNotIn("setsid", r.stdout)
+
+    def test_update_stops_on_dirty_submodule(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            sb.stub("git", stdout="waldrich-notepad\n")
+            r = sb.run(SCRIPT, "--update", env=env)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("waldrich-notepad", r.stderr)
+            self.assertFalse(any("pull" in c or "update" in c for c in sb.calls("git")))
+
+    def test_update_follows_submodule_branches(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            r = sb.run(SCRIPT, "--update", "--dry-run", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("submodule update --init --remote --merge", r.stdout)
+
+    def test_platform_check(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            os.remove(sb.path("etc/arch-release"))
+            r = sb.run(SCRIPT, env=env)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("not Arch", r.stderr)
+            write(sb.path("etc/arch-release"), "")
+            sb.stub("pacman", stdout="plasma-workspace 5.27.1-1\n", responses={"-T": ("", 0)})
+            r = sb.run(SCRIPT, env=env)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("needs Plasma 6", r.stderr)
+            self.assertEqual(sb.calls("cmake"), [])
+
+    def test_missing_runtime_dep_only_warns(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            script = os.path.join(sb.bin, "pacman")
+            with open(script, "w") as f:
+                f.write('#!/usr/bin/env bash\n'
+                        'if [[ $1 == -T ]]; then for a in "${@:2}"; do '
+                        '[[ $a == restic ]] && { echo restic; rc=127; }; done; exit "${rc:-0}"; fi\n'
+                        f'printf %b {VERSIONS!r}\n')
+            os.chmod(script, os.stat(script).st_mode | stat.S_IXUSR)
+            # the apps are not checked out in the test repo, so the install stops at the first one,
+            # but only after the deps check let it through
+            r = sb.run(SCRIPT, env=env)
+            self.assertIn("Optional packages missing: restic", r.stderr)
+            self.assertNotIn("Missing packages", r.stderr)
+            self.assertIn("== waldrich-calculator", r.stdout)  # the build was reached
+
+    def test_deps_file_missing_is_an_error(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            lone = os.path.join(sb.tmp, "lone")
+            os.makedirs(lone)
+            shutil.copy(os.path.join(REPO, "install.sh"), lone)
+            r = sb.run(os.path.join(lone, "install.sh"), env=env)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("Cannot read", r.stderr)
+            self.assertEqual(sb.calls("cmake"), [])
+
+    def test_remove_goes_on_after_a_failing_app(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            here = os.path.join(sb.tmp, "here")
+            app = os.path.join(here, "waldrich-calculator")
+            os.makedirs(app)
+            write(os.path.join(app, "install.sh"), "#!/usr/bin/env bash\nexit 1\n")
+            os.chmod(os.path.join(app, "install.sh"), 0o755)
+            env["WALDRICH_HERE"] = here
+            envfile = sb.path("home/.config/plasma-workspace/env/waldrich.sh")
+            write(envfile, "x\n")
+            write(sb.path("home/.config/autostart/waldrich-island.desktop"), "x\n")
+            r = sb.run(SCRIPT, "--remove", env=env)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("failed", r.stderr)
+            self.assertFalse(os.path.exists(envfile))
+            self.assertFalse(os.path.exists(sb.path("home/.config/autostart/waldrich-island.desktop")))
 
 
 if __name__ == "__main__":

@@ -30,6 +30,7 @@ autostarts=(waldrich-island.desktop lu.waldrich.dock.desktop)
 versions_of=(qt6-base kwin plasma-workspace kcoreaddons)
 
 mode=install dry=0
+build_deps=() runtime_deps=() restart_failed=()
 
 usage() { echo "usage: install.sh [--update|--rebuild|--system|--remove] [--dry-run]" >&2; exit 2; }
 
@@ -51,7 +52,20 @@ step() { echo "== $1"; } # the rebuild reads the last one from the log to name t
 notify() { # a missing notification daemon never fails the rebuild
     notify-send -a Waldrich "$@" || true
 }
-deps() { awk '{ sub(/#.*/, ""); for (i = 1; i <= NF; i++) print $i }' "$self/system/deps.txt"; }
+list_from() { # list_from <file>: the package names in it; a missing or empty file is an error
+    local out
+    [[ -r $1 ]] || { echo "Cannot read $1" >&2; return 1; }
+    out=$(awk '{ sub(/#.*/, ""); for (i = 1; i <= NF; i++) print $i }' "$1") || return 1
+    [[ -n $out ]] || { echo "$1 lists no packages" >&2; return 1; }
+    printf '%s\n' "$out"
+}
+load_deps() {
+    local build runtime
+    build=$(list_from "$self/system/deps-build.txt") || return 1
+    runtime=$(list_from "$self/system/deps-runtime.txt") || return 1
+    mapfile -t build_deps <<< "$build"
+    mapfile -t runtime_deps <<< "$runtime"
+}
 
 disks_note() { # also on failure, so it is never missed
     local flag=""; [[ $mode == remove ]] && flag=" --remove"
@@ -60,15 +74,29 @@ disks_note() { # also on failure, so it is never missed
 
 # ---- before building ----
 
-check_deps() {
-    local list missing rc=0
-    mapfile -t list < <(deps)
-    missing=$(pacman -T "${list[@]}") || rc=$?
-    ((rc)) || return 0
-    if [[ -z $missing ]]; then echo "Could not check the packages (pacman -T failed with $rc). Is this Arch?" >&2; return 1; fi
-    echo "Missing packages. Run: sudo pacman -S --needed ${missing//$'\n'/ }  (or ./install.sh --system)" >&2
-    ((dry)) # a dry run still shows the whole plan
+refuse() { echo "$1" >&2; ((dry)); } # fails the check, except in a dry run, which still shows the plan
+
+check_platform() { # Arch with Plasma 6
+    local v
+    [[ -f $root/etc/arch-release ]] || { refuse "This is not Arch Linux ($root/etc/arch-release is missing)."; return; }
+    command -v pacman > /dev/null || { refuse "pacman was not found. Waldrich needs Arch Linux."; return; }
+    v=$(pacman -Q plasma-workspace 2> /dev/null | awk '$1 == "plasma-workspace" { print $2 }') || true
+    [[ -n $v ]] || { refuse "plasma-workspace is not installed. Waldrich needs Plasma 6."; return; }
+    [[ $v == 6.* ]] || { refuse "Plasma $v found. Waldrich needs Plasma 6."; return; }
 }
+
+check_deps() { # missing build packages stop the install; missing runtime ones only warn
+    local missing rc=0
+    load_deps || return 1
+    missing=$(pacman -T "${runtime_deps[@]}") || true
+    [[ -z $missing ]] || echo "Optional packages missing: ${missing//$'\n'/ } (./install.sh --system installs them)" >&2
+    missing=$(pacman -T "${build_deps[@]}") || rc=$?
+    ((rc)) || return 0
+    if [[ -z $missing ]]; then refuse "Could not check the packages (pacman -T failed with $rc)."; return; fi
+    refuse "Missing packages. Run: sudo pacman -S --needed ${missing//$'\n'/ }  (or ./install.sh --system)"
+}
+
+preflight() { check_platform && check_deps; }
 
 ensure_siblings() {
     local name
@@ -191,12 +219,12 @@ record_built() {
     mv "$state/built-against.tmp" "$state/built-against" || exit 1
 }
 
-build_all() { build_apps; build_island; build_dock; build_theme; record_built; }
+build_all() { build_apps; build_island; build_dock; build_theme; step built-against; record_built; }
 
 # ---- modes ----
 
 do_install() {
-    check_deps || exit 1
+    preflight || exit 1
     ensure_siblings
     setup_user
     build_all
@@ -204,9 +232,16 @@ do_install() {
 }
 
 do_update() {
-    local name
+    local name dirty
+    # --remote follows each submodule's branch; a plain update would rewind the ones ahead of the superproject
+    dirty=$(git -C "$here" submodule foreach --quiet 'git diff --quiet && git diff --cached --quiet || echo "$displaypath"') ||
+        { echo "Could not check the submodules for changes." >&2; exit 1; }
+    if [[ -n $dirty ]]; then
+        echo "Uncommitted changes in: ${dirty//$'\n'/ }. Commit or stash them, then run --update again." >&2
+        exit 1
+    fi
     run git -C "$here" pull --ff-only
-    run git -C "$here" submodule update --init
+    run git -C "$here" submodule update --init --remote --merge
     for name in "${siblings[@]}"; do
         if [[ -e $parent/$name ]]; then run git -C "$parent/$name" pull --ff-only; fi
     done
@@ -215,7 +250,24 @@ do_update() {
     exec "$self/install.sh"
 }
 
-detach() { if ((dry)); then echo "setsid -f $1"; else setsid -f "$1" > /dev/null 2>&1; fi; }
+# restart_apps <name...>: stop them, wait for them to go, start them again outside this service's
+# cgroup (the oneshot unit kills its children when it ends). Failures go to restart_failed.
+restart_apps() {
+    local p i
+    restart_failed=()
+    for p in "$@"; do soft pkill -x "$p"; done
+    for p in "$@"; do
+        if ((dry)); then echo "wait until $p has exited (5 s at most)"; continue; fi
+        for ((i = 0; i < 50; i++)); do pgrep -x "$p" > /dev/null || break; sleep 0.1; done
+    done
+    for p in "$@"; do
+        if ((dry)); then echo "systemd-run --user --collect --unit=waldrich-restart-$p -- $HOME/.local/bin/$p"
+        elif ! systemd-run --user --collect --unit="waldrich-restart-$p" -- "$HOME/.local/bin/$p" > /dev/null; then
+            restart_failed+=("$p")
+        fi
+    done
+    ((${#restart_failed[@]} == 0))
+}
 
 do_rebuild() {
     local stamp=$root/var/lib/waldrich/rebuild-stamp built=$state/built-against
@@ -228,11 +280,11 @@ do_rebuild() {
         if pgrep -x "$p" > /dev/null; then running+=("$p"); fi
     done
     if ((dry)); then
-        { check_deps && ensure_siblings && build_all; } && ok=0
+        { preflight && ensure_siblings && build_all; } && ok=0
     else
         mkdir -p "$state"
         # every step exits on failure, so the subshell stops at the first broken repo
-        (check_deps || exit 1; ensure_siblings; build_all) > "$log" 2>&1 && ok=0
+        (preflight || exit 1; ensure_siblings; build_all) > "$log" 2>&1 && ok=0
     fi
     if ((ok)); then
         repo=$(grep '^== ' "$log" 2> /dev/null | tail -1 | cut -c4- || true)
@@ -240,15 +292,18 @@ do_rebuild() {
         return 1
     fi
     export_paths
-    for p in "${running[@]}"; do soft pkill -x "$p"; done
-    for p in "${running[@]}"; do detach "$p"; done
+    if ! restart_apps "${running[@]}"; then
+        echo "could not restart: ${restart_failed[*]}" >> "$log"
+        notify "Waldrich rebuild failed" "could not restart ${restart_failed[*]} — see $log"
+        return 1
+    fi
     notify "Waldrich is up to date"
 }
 
 do_system() {
-    local list name
-    mapfile -t list < <(deps)
-    run sudo pacman -S --needed "${list[@]}" pacman-contrib
+    local name
+    load_deps || exit 1
+    run sudo pacman -S --needed "${build_deps[@]}" "${runtime_deps[@]}" pacman-contrib
     in_dir "$here/waldrich-disks" ./install.sh
     for name in "${engines[@]}"; do in_dir "$here/waldrich-$name" ./install.sh --engine; done
     run sudo install -Dm755 "$self/system/mark-rebuild" /usr/local/libexec/waldrich/mark-rebuild
@@ -260,25 +315,31 @@ do_system() {
     run sudo install -dm755 /var/lib/waldrich
 }
 
+attempt() { # attempt <command...>: a failure warns and is remembered, the removal goes on
+    ( "$@" ) || { echo "warning: $* failed" >&2; failed=1; }
+}
+
 do_remove() {
-    local app dir name
+    local app dir name failed=0
     for app in "${apps[@]}"; do
         if [[ ! -d $here/waldrich-$app ]] && ((!dry)); then echo "waldrich-$app is not checked out, skipped" >&2; continue; fi
-        in_dir "$here/waldrich-$app" ./install.sh --remove
+        attempt in_dir "$here/waldrich-$app" ./install.sh --remove
     done
     for name in waldrich-island waldrich-dock; do
         dir=$parent/$name
-        if ((dry)); then echo "(cd $dir && xargs rm -f < build-waldrich/install_manifest.txt)"
-        elif [[ -f $dir/build-waldrich/install_manifest.txt ]]; then (cd "$dir" && xargs rm -f < build-waldrich/install_manifest.txt)
+        if ((dry)); then echo "(cd $dir && xargs -d '\n' rm -f -- < build-waldrich/install_manifest.txt)"
+        elif [[ -f $dir/build-waldrich/install_manifest.txt ]]; then
+            attempt eval 'cd "$dir" && xargs -d "\n" rm -f -- < build-waldrich/install_manifest.txt'
         else echo "$name: no install manifest, nothing to remove" >&2; fi
     done
-    if [[ -d $parent/vitro ]] || ((dry)); then in_dir "$parent/vitro" ./install.sh --remove; fi
+    if [[ -d $parent/vitro ]] || ((dry)); then attempt in_dir "$parent/vitro" ./install.sh --remove; fi
     soft systemctl --user disable --now waldrich-rebuild.path
     soft systemctl --user disable waldrich-rebuild.service
-    for name in "${units[@]}"; do run rm -f "$HOME/.config/systemd/user/$name"; done
+    for name in "${units[@]}"; do attempt run rm -f "$HOME/.config/systemd/user/$name"; done
     soft systemctl --user daemon-reload
-    run rm -f "$HOME/.config/plasma-workspace/env/waldrich.sh" "$HOME/.local/share/waldrich/install-path"
-    for name in "${autostarts[@]}"; do run rm -f "$HOME/.config/autostart/$name"; done
+    attempt run rm -f "$HOME/.config/plasma-workspace/env/waldrich.sh" "$HOME/.local/share/waldrich/install-path"
+    for name in "${autostarts[@]}"; do attempt run rm -f "$HOME/.config/autostart/$name"; done
+    return "$failed"
 }
 
 main() {
