@@ -32,10 +32,12 @@ def stub_tools(sb, ctest_rc=0, ctest_out="100% tests passed, 0 tests failed out 
     sb.stub("cmake")
     sb.stub("nproc", stdout="2\n")
     sb.stub("ctest", stdout=ctest_out, rc=ctest_rc)
+    sb.stub("dbus-run-session", passthrough=True)
+    sb.stub("ccache")
 
 
 def env_for(**extra):
-    return dict({"WALDRICH_CI_INPLACE": "1"}, **extra)
+    return dict({"WALDRICH_CI_INPLACE": "1", "WALDRICH_CI_UID": "1000"}, **extra)
 
 
 class BuildTest(unittest.TestCase):
@@ -114,6 +116,105 @@ class BuildTest(unittest.TestCase):
             built = [c for c in sb.calls("cmake") if "--target" in c and "help" not in c]
             self.assertEqual(len(built), 1)
             self.assertEqual(built[0][built[0].index("--target") + 1:], ["tst_a", "tst_b"])
+
+    def test_nonroot_has_no_useradd_or_runuser(self):
+        with Sandbox() as sb:
+            stub_tools(sb)
+            for tool in ("useradd", "runuser", "chown", "id"):
+                sb.stub(tool)
+            repo = make_repo(sb)
+            r = sb.run(SCRIPT, repo, env=env_for(WALDRICH_CI_NO_INSTALL="1"))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            for tool in ("useradd", "runuser", "chown"):
+                self.assertEqual(sb.calls(tool), [], tool)
+
+    def test_root_builds_as_builder(self):
+        with Sandbox() as sb:
+            stub_tools(sb)
+            sb.stub("id", rc=1)
+            sb.stub("useradd")
+            sb.stub("chown")
+            sb.stub("runuser", passthrough=True)
+            repo = make_repo(sb)
+            localtime = os.path.join(sb.tmp, "localtime")
+            r = sb.run(SCRIPT, repo, env={
+                "WALDRICH_CI_NO_INSTALL": "1", "WALDRICH_CI_UID": "0",
+                "WORK": os.path.join(sb.tmp, "src"), "WALDRICH_CI_LOCALTIME": localtime})
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(sb.calls("useradd"), [["-m", "builder"]])
+            self.assertEqual(sb.calls("chown")[0][:2], ["-R", "builder:"])
+            self.assertTrue(sb.calls("runuser"))
+            for argv in sb.calls("runuser"):
+                self.assertEqual(argv[:3], ["-u", "builder", "--"])
+            self.assertTrue(os.path.islink(localtime))
+
+    def test_tz_is_exported(self):
+        with Sandbox() as sb:
+            stub_tools(sb)
+            sb.stub("ctest", stdout="")
+            with open(os.path.join(sb.bin, "ctest"), "w") as f:
+                f.write("#!/usr/bin/env bash\necho \"TZ=$TZ\"\n")
+            os.chmod(os.path.join(sb.bin, "ctest"), 0o755)
+            repo = make_repo(sb)
+            r = sb.run(SCRIPT, repo, env=env_for(WALDRICH_CI_NO_INSTALL="1", TZ="America/Chicago"))
+            self.assertIn("TZ=UTC", r.stdout)
+
+    def test_ctest_runs_under_dbus_run_session(self):
+        with Sandbox() as sb:
+            stub_tools(sb)
+            repo = make_repo(sb)
+            r = sb.run(SCRIPT, repo, env=env_for(WALDRICH_CI_NO_INSTALL="1"))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(sb.calls("dbus-run-session")[0][:2], ["--", "ctest"])
+
+    def test_ccache_launcher_flags(self):
+        with Sandbox() as sb:
+            stub_tools(sb)
+            repo = make_repo(sb)
+            r = sb.run(SCRIPT, repo, env=env_for(WALDRICH_CI_NO_INSTALL="1"))
+            configure = [c for c in sb.calls("cmake") if "-S" in c][0]
+            self.assertIn("-DCMAKE_C_COMPILER_LAUNCHER=ccache", configure)
+            self.assertIn("-DCMAKE_CXX_COMPILER_LAUNCHER=ccache", configure)
+            self.assertEqual(sb.calls("ccache"), [["-s"]])
+
+    def test_callers_ci_env_vars_are_ignored(self):
+        with Sandbox() as sb:
+            stub_tools(sb)
+            repo = make_repo(sb)
+            r = sb.run(SCRIPT, repo, env=env_for(
+                CI_SKIP_TESTS="^x$", CI_PACKAGES="evil", CI_CMAKE_FLAGS="-DEVIL=1"))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("-E", sb.calls("ctest")[0])
+            self.assertNotIn("evil", sb.calls("pacman")[0])
+            self.assertFalse([c for c in sb.calls("cmake") if "-DEVIL=1" in c])
+
+    def test_no_globbing_in_packages(self):
+        with Sandbox() as sb:
+            stub_tools(sb)
+            repo = make_repo(sb, ci_env="CI_PACKAGES='a* b'\n")
+            os.makedirs(os.path.join(sb.tmp, "g"))
+            r = sb.run(SCRIPT, repo, env=env_for())
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(sb.calls("pacman")[0][-2:], ["a*", "b"])
+
+    def test_configure_failure_prints_failed_line(self):
+        with Sandbox() as sb:
+            stub_tools(sb)
+            sb.stub("cmake", rc=3)
+            repo = make_repo(sb)
+            r = sb.run(SCRIPT, repo, env=env_for(WALDRICH_CI_NO_INSTALL="1"))
+            self.assertEqual(r.returncode, 3)
+            self.assertIn("waldrich-ci: repo FAILED at configure", r.stdout)
+
+    def test_temp_home_is_removed(self):
+        with Sandbox() as sb:
+            stub_tools(sb)
+            repo = make_repo(sb)
+            tmpdir = os.path.join(sb.tmp, "t")
+            os.makedirs(tmpdir)
+            r = sb.run(SCRIPT, repo, env=env_for(WALDRICH_CI_NO_INSTALL="1", TMPDIR=tmpdir))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(os.listdir(tmpdir), [])
 
 
 if __name__ == "__main__":

@@ -1,18 +1,41 @@
 name: App CI
 on:
   workflow_call:
+    inputs:
+      scripts_ref:
+        description: Ref of jvwaldrich0/waldrich that supplies ci/build.sh (only for testing changes)
+        type: string
+        default: main
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
-    container: archlinux:latest
+    container:
+      image: archlinux:latest
+      options: --init
     timeout-minutes: 20
+    env:
+      CCACHE_DIR: /github/home/.ccache
     steps:
       - name: Install git
         run: pacman -Syu --noconfirm --needed git
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: jvwaldrich0/waldrich
+          ref: ${{ inputs.scripts_ref }}
           path: .waldrich-ci
+          persist-credentials: false
+      # actions/checkout only accepts paths inside the workspace, so move the CI scripts out of it.
+      - name: Move CI scripts out of the workspace
+        run: mv "$GITHUB_WORKSPACE/.waldrich-ci" "$RUNNER_TEMP/waldrich-ci"
+      - uses: actions/cache@v4
+        with:
+          path: /github/home/.ccache
+          key: ccache-${{ github.repository }}-${{ github.sha }}
+          restore-keys: ccache-${{ github.repository }}-
       - name: Build and test
-        run: bash .waldrich-ci/ci/build.sh "$GITHUB_WORKSPACE"
+        run: bash "$RUNNER_TEMP/waldrich-ci/ci/build.sh" "$GITHUB_WORKSPACE"
