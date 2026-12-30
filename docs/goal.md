@@ -8,6 +8,30 @@ Make Waldrich a complete desktop that its author uses every day, on X11 at work 
 
 **Stop point:** the epic *Release readiness* (#71) is done. Packaging, the pacman repository and the ISO are a separate project. Do not start them.
 
+## How the run works
+
+**Speed first.** The aim is to have everything working as soon as possible. Build the feature, make it work, test it, merge, and move on. Keep documentation to the minimum: a README line when something is not obvious, nothing more. Polish and measurements wait for *Release readiness*.
+
+**One orchestrator, one developer.** The main agent is the orchestrator. It keeps the plan, picks the task, reviews and merges. It does not write the code itself.
+- For each task it starts **one development subagent** with a short brief: the issue number, the repo, what done means, and the rules below. The subagent keeps its own context, does the work on a branch, opens the PR and reports back in a few lines.
+- A **second subagent** only when really needed: to test or verify while the developer works, or for work that is not development (CI investigation, a review of a large diff). **Never more than two at a time.**
+- The orchestrator **reviews every diff before merging**: it reads the PR, checks CI is green and that the change does what the issue asks and follows these rules. If something is wrong, it sends the same developer subagent back with the findings. Merge only after that review.
+
+**State lives on GitHub, not in the conversation.** Everything needed to resume is in the project and the issues:
+- Status in the project (*In Progress* means someone was working on it).
+- A short comment on the issue after each step: branch, PR, what is done, what is next.
+
+So a run can stop at any time (token or usage limits, a restart) and the next run picks up from there.
+
+**Resuming.** At the start of every run:
+1. Read the *In Progress* tasks first.
+2. For each, look at its last comment, its branch and its PR, and continue it.
+3. Only then take a new task.
+
+If another run is active, the lock file `~/.local/state/waldrich-goal.lock` has a timestamp less than 30 minutes old. In that case, exit without doing anything. Otherwise write the current time to it, and refresh it after each step.
+
+**Never stop on your own.** After a task, take the next one. Stop only when *Release readiness* is done, or when every remaining task is waiting on the author (label `question`).
+
 ## How to pick the next piece of work
 
 1. Open issues with the `daily-use` label come first. They are problems found in real use.
@@ -32,7 +56,7 @@ When blocked on one of these, comment on the issue, label it `question`, and mov
 - **Every app works on its own.** It gains integration when the rest of Waldrich is installed, and it never depends on the interface.
 - **X11 and Wayland are both supported.** Anything not checked on one of them is written in the README.
 - **Everything optional can be turned off**, for example the AI features. With a feature off, nothing of it is shown or running.
-- **One branch and one PR per change.** Merge (as a merge commit) only when CI is green, after reviewing your own diff.
+- **One branch and one PR per change.** Merge (as a merge commit) only when CI is green and the orchestrator has reviewed the diff.
   - Commits end with the project's co-author trailer.
   - Never commit build directories.
   - In the superproject, never stage the submodule gitlinks and never use `git commit -a`.
@@ -42,8 +66,7 @@ When blocked on one of these, comment on the issue, label it `question`, and mov
 
 ## When a task is done
 
-- CI is green and the PR is merged.
+- The PR was reviewed by the orchestrator, CI is green and it is merged.
 - It works on its own, and integrates when the rest of Waldrich is there.
-- It was checked on X11 and Wayland, or the README says what was not.
-- It is installed on the daily machine.
-- The issue has a comment with the PRs, the tests run and the decisions taken.
+- It was tried on the daily machine (`./install.sh --update`). The other display server (X11 or Wayland) is checked when possible; otherwise the issue says so.
+- The issue has a short comment with the PRs and the decisions taken, and its Status is *Done*.
