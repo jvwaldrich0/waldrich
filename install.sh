@@ -30,4 +30,4 @@ for app in "${apps[@]}"; do
     echo "== waldrich-$app"
     (cd "$dir" && ./install.sh "${remove[@]}")
 done
-((dry)) && disks_note
+if ((dry)); then disks_note; fi

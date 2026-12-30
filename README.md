@@ -1,6 +1,6 @@
 # Waldrich
 
-A desktop built on Arch Linux and KDE Plasma, whose apps work together. Its look is [Vitro](https://github.com/jvwaldrich0/vitro).
+A desktop built on Arch Linux and KDE Plasma, whose apps work together and whose look is [Vitro](https://github.com/jvwaldrich0/vitro).
 
 The shell:
 
