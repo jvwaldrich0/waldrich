@@ -78,7 +78,12 @@ if [[ $uid -eq 0 && ${WALDRICH_CI_INPLACE:-} != 1 ]]; then
     export CCACHE_DIR="${CCACHE_DIR:-/home/builder/.ccache}"
     mkdir -p "$CCACHE_DIR"
     chown -R builder: "$src" "$CCACHE_DIR" || exit $?
-    run=(runuser -u builder -- env HOME=/home/builder)
+    # A session-like environment for the build user. Without it the island's qml test
+    # test_the_music failed in about a quarter of the runs (10 of 10 passed with it).
+    xdg=/tmp/xdg-builder
+    mkdir -p "$xdg" && chmod 700 "$xdg" && chown builder: "$xdg" || exit $?
+    run=(runuser -u builder -- env HOME=/home/builder XDG_RUNTIME_DIR="$xdg")
+    "${run[@]}" fc-cache -f >/dev/null 2>&1 || true
 fi
 export CCACHE_DIR="${CCACHE_DIR:-$HOME/.ccache}"
 mkdir -p "$CCACHE_DIR"

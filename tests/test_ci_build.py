@@ -152,7 +152,7 @@ class BuildTest(unittest.TestCase):
         with Sandbox() as sb:
             stub_tools(sb)
             sb.stub("id", rc=1)
-            for tool in ("useradd", "chown", "mkdir"):
+            for tool in ("useradd", "chown", "mkdir", "chmod"):
                 sb.stub(tool)
             sb.stub("runuser", passthrough=True)
             repo = make_repo(sb)
@@ -162,6 +162,9 @@ class BuildTest(unittest.TestCase):
                 "WALDRICH_CI_LOCALTIME": os.path.join(sb.tmp, "localtime")})
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn(["/home/builder/.ccache"], [c[-1:] for c in sb.calls("mkdir")])
+            self.assertEqual(sb.calls("runuser")[0][:5],
+                             ["-u", "builder", "--", "env", "HOME=/home/builder"])
+            self.assertIn("XDG_RUNTIME_DIR=/tmp/xdg-builder", sb.calls("runuser")[0])
             self.assertEqual(sb.calls("chown")[0],
                              ["-R", "builder:", os.path.join(sb.tmp, "src"), "/home/builder/.ccache"])
 
