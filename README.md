@@ -78,7 +78,7 @@ sudo waldrich-rollback --etc     # also restore the /etc files that differ
 
 ## CI
 
-Every repo builds and runs its fast tests on GitHub Actions, for each pull request and each push to `main`. The shared workflow is `.github/workflows/app.yml` and the work is done by `ci/build.sh`, in an Arch Linux container. A test that cannot run there is skipped in the repo's `.github/ci.env`, with the reason.
+Every repo builds and runs its fast tests on GitHub Actions, for each pull request and each push to `main`. The shared workflow is `.github/workflows/app.yml` and the work is done by `ci/build.sh`, in an Arch Linux container. A test that cannot run there is skipped in the repo's `.github/ci.env`, with the reason. Runs take under 10 minutes with a warm ccache; a cold run (the first run, or after the cache expires or the compiler changes) can take longer, about 13 minutes for the island.
 
 To run the same build on your machine, you need Docker running:
 
@@ -87,7 +87,7 @@ ci/local.sh <repo>                 # for example: ci/local.sh waldrich-calculato
 ci/local.sh --rebuild-image <repo> # rebuild the container image first
 ```
 
-The repo is mounted read-only, and the build happens inside the container. The first run builds the image `waldrich-ci:latest`, which is rebuilt when `system/deps-build.txt` changes.
+The repo is mounted read-only, and the build happens inside the container. The first run builds the image `waldrich-ci:latest`, which is rebuilt when `system/deps-build.txt` or `ci/Dockerfile` changes.
 
 ## Update (for maintainers)
 

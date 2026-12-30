@@ -78,7 +78,7 @@ class Sandbox:
         """Path inside the fake root."""
         return os.path.join(self.root, *parts)
 
-    def run(self, script, *args, input=None, env=None):
+    def run(self, script, *args, input=None, env=None, cwd=None):
         full = dict(os.environ)
         full["PATH"] = self.bin + os.pathsep + full.get("PATH", "")
         full["WALDRICH_ROOT"] = self.root
@@ -92,5 +92,5 @@ class Sandbox:
             script = os.path.join(REPO, script)
         return subprocess.run(
             [script, *args], input=input, env=full,
-            capture_output=True, text=True,
+            capture_output=True, text=True, cwd=cwd,
         )

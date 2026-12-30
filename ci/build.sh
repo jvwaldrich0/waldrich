@@ -5,6 +5,7 @@
 # Env: WALDRICH_CI_NO_INSTALL=1 skips the base package install (the image has it),
 #      WALDRICH_CI_INPLACE=1 builds in <repo-dir> instead of a copy, WORK sets the copy dir,
 #      CCACHE_DIR sets the ccache directory (the workflow caches it).
+#      WALDRICH_CI_NAME names the repo in the summary line (local.sh passes it).
 #      WALDRICH_CI_UID and WALDRICH_CI_LOCALTIME exist only so the tests can fake root.
 # As root it installs packages, then builds and tests as the user "builder".
 set -uo pipefail
@@ -12,7 +13,7 @@ set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_arg="${1:?usage: build.sh <repo-dir>}"
 repo="$(cd "$repo_arg" && pwd)" || exit 2
-name="$(basename "$repo")"
+name="${WALDRICH_CI_NAME:-$(basename "$repo")}"
 deps="$here/../system/deps-build.txt"
 
 unset CI_PACKAGES CI_CMAKE_FLAGS CI_SKIP_TESTS CI_SKIP_REASON
@@ -121,9 +122,19 @@ if [[ -f CMakeLists.txt ]]; then
         read -r -a target_list <<<"$targets"
         step "build tests" "${run[@]}" cmake --build build-ci -j"$jobs" --target "${target_list[@]}"
     fi
+    # ctest writes to a file, not to a pipe: a test that leaves a background process behind
+    # (the dock's nested kwin) would otherwise hold the pipe open and hang the job after the
+    # tests passed. tail shows the log as it grows.
+    tail -n +1 -f "$log" &
+    tailpid=$!
     "${run[@]}" dbus-run-session -- ctest --test-dir build-ci --output-on-failure --timeout 300 \
-        ${CI_SKIP_TESTS:+-E "$CI_SKIP_TESTS"} 2>&1 | tee "$log"
-    rc=${PIPESTATUS[0]}
+        ${CI_SKIP_TESTS:+-E "$CI_SKIP_TESTS"} >"$log" 2>&1 </dev/null
+    rc=$?
+    sleep 1
+    kill "$tailpid" 2>/dev/null
+    wait "$tailpid" 2>/dev/null
+    # Whatever the tests left running is not needed any more.
+    if [[ ${#run[@]} -gt 0 ]]; then pkill -KILL -u builder || true; fi
     line="$(grep -E 'tests passed' "$log" | tail -1)"
     total="$(sed -nE 's/.*out of ([0-9]+).*/\1/p' <<<"$line")"
     failed="$(sed -nE 's/.*passed, ([0-9]+) tests? failed.*/\1/p' <<<"$line")"
