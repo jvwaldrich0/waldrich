@@ -20,8 +20,14 @@ usage() {
 
 # Checkpoint ids, newest first.
 list_ids() {
-    [ -d "$CHECKPOINTS" ] || return 0
-    ls -1 "$CHECKPOINTS" | sort -r
+    local d
+    local -a found=()
+    for d in "$CHECKPOINTS"/*/; do
+        d="${d%/}"
+        [ -r "$d/packages" ] && found+=("${d##*/}")
+    done
+    [ ${#found[@]} -gt 0 ] || return 0
+    printf '%s\n' "${found[@]}" | sort -r
 }
 
 # Read "name version" lines from a file or stdin into the named assoc array.
@@ -101,7 +107,6 @@ guess_arch() {
 archive_url() {
     local name="$1" ver="$2" arch
     arch="$(guess_arch "$name")"
-    ver="${ver//:/%3A}"
     printf '%s/%s/%s/%s-%s-%s.pkg.tar.zst\n' \
         "$ARCHIVE" "${name:0:1}" "$name" "$name" "$ver" "$arch"
 }
@@ -131,17 +136,39 @@ etc_changes() {
     done < <(find "$tmp/etc" \( -type f -o -type l \) -print0)
 }
 
+# True if a directory between $ROOT/etc and the file is a symlink.
+symlinked_parent() {
+    local rel="$1" path="$ROOT/etc" part
+    local -a parts=()
+    IFS=/ read -r -a parts <<< "$(dirname "${rel#etc}")"
+    for part in "${parts[@]}"; do
+        [ -n "$part" ] || continue
+        path="$path/$part"
+        [ -L "$path" ] && return 0
+    done
+    return 1
+}
+
 restore_etc() {
-    local tmp="$1" rel dest
+    local tmp="$1" rel dest old_umask rc=0
     shift
+    old_umask="$(umask)"
+    umask 077
     for rel in "$@"; do
         dest="$ROOT/$rel"
-        mkdir -p "$(dirname "$dest")"
+        if symlinked_parent "$rel"; then
+            echo "waldrich-rollback: skipped /$rel: a parent directory is a symlink" >&2
+            rc=1
+            continue
+        fi
+        mkdir -p -- "$(dirname "$dest")"
         if [ -e "$dest" ] || [ -L "$dest" ]; then
-            cp -a -- "$dest" "$dest.waldrich-rollback"
+            mv -- "$dest" "$dest.waldrich-rollback"
         fi
         cp -a -- "$tmp/$rel" "$dest"
     done
+    umask "$old_umask"
+    return "$rc"
 }
 
 main() {
@@ -266,15 +293,22 @@ main() {
     fi
 
     if [ ${#files[@]} -gt 0 ]; then
-        pacman -U --noconfirm "${files[@]}" ||
-            echo "waldrich-rollback: pacman -U failed; continuing" >&2
+        if ! pacman -U --noconfirm "${files[@]}"; then
+            echo "waldrich-rollback: FAILED: pacman -U did not finish; nothing else was changed" >&2
+            return 1
+        fi
     fi
     if [ ${#remove[@]} -gt 0 ]; then
-        pacman -R --noconfirm "${remove[@]}" ||
-            echo "waldrich-rollback: pacman -R failed" >&2
+        if ! pacman -R --noconfirm "${remove[@]}"; then
+            echo "waldrich-rollback: FAILED: pacman -R did not finish; /etc was not restored" >&2
+            return 1
+        fi
     fi
     if [ ${#etc_files[@]} -gt 0 ]; then
-        restore_etc "$etc_tmp" "${etc_files[@]}"
+        if ! restore_etc "$etc_tmp" "${etc_files[@]}"; then
+            echo "waldrich-rollback: FAILED: some /etc files were not restored" >&2
+            return 1
+        fi
         echo "Restored ${#etc_files[@]} files in /etc."
     fi
     echo "Done."

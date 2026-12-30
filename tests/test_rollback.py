@@ -132,6 +132,105 @@ class RollbackTest(unittest.TestCase):
             with open(sb.path("etc", "x.conf.waldrich-rollback")) as f:
                 self.assertEqual(f.read(), "changed\n")
 
+    def test_etc_symlink_not_followed(self):
+        with Sandbox() as sb:
+            sb.stub("pacman", stdout="a 1-1\n", responses=QUIET)
+            make_checkpoint(sb, "20260101T000000Z", "a 1-1\n",
+                            etc={"resolv.conf": "saved\n"})
+            os.makedirs(sb.path("etc"))
+            os.makedirs(sb.path("run"))
+            with open(sb.path("run", "target"), "w") as f:
+                f.write("outside\n")
+            os.symlink("../run/target", sb.path("etc", "resolv.conf"))
+            r = sb.run(SCRIPT, "--etc", input="y\n")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(sb.path("run", "target")) as f:
+                self.assertEqual(f.read(), "outside\n")
+            bak = sb.path("etc", "resolv.conf.waldrich-rollback")
+            self.assertTrue(os.path.islink(bak))
+            self.assertEqual(os.readlink(bak), "../run/target")
+            self.assertFalse(os.path.islink(sb.path("etc", "resolv.conf")))
+            with open(sb.path("etc", "resolv.conf")) as f:
+                self.assertEqual(f.read(), "saved\n")
+
+    def test_etc_symlinked_parent_refused(self):
+        with Sandbox() as sb:
+            sb.stub("pacman", stdout="a 1-1\n", responses=QUIET)
+            d = make_checkpoint(sb, "20260101T000000Z", "a 1-1\n")
+            src = os.path.join(sb.tmp, "etcsrc-20260101T000000Z", "etc", "sub")
+            os.makedirs(src)
+            with open(os.path.join(src, "y.conf"), "w") as f:
+                f.write("saved\n")
+            subprocess.run(["tar", "--zstd", "-C", os.path.join(sb.tmp, "etcsrc-20260101T000000Z"),
+                            "-cf", os.path.join(d, "etc.tar.zst"), "etc"], check=True)
+            os.makedirs(sb.path("etc"))
+            os.makedirs(sb.path("elsewhere"))
+            os.symlink("../elsewhere", sb.path("etc", "sub"))
+            r = sb.run(SCRIPT, "--etc", input="y\n")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("symlink", r.stderr)
+            self.assertEqual(os.listdir(sb.path("elsewhere")), [])
+
+    def test_etc_recreated_parent_is_private(self):
+        with Sandbox() as sb:
+            sb.stub("pacman", stdout="a 1-1\n", responses=QUIET)
+            d = make_checkpoint(sb, "20260101T000000Z", "a 1-1\n")
+            base = os.path.join(sb.tmp, "etcsrc-20260101T000000Z")
+            os.makedirs(os.path.join(base, "etc", "sub"))
+            with open(os.path.join(base, "etc", "sub", "y.conf"), "w") as f:
+                f.write("saved\n")
+            subprocess.run(["tar", "--zstd", "-C", base, "-cf",
+                            os.path.join(d, "etc.tar.zst"), "etc"], check=True)
+            os.makedirs(sb.path("etc"))
+            r = sb.run(SCRIPT, "--etc", input="y\n")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(os.stat(sb.path("etc", "sub")).st_mode & 0o777, 0o700)
+            with open(sb.path("etc", "sub", "y.conf")) as f:
+                self.assertEqual(f.read(), "saved\n")
+
+    def test_install_failure_stops_everything(self):
+        with Sandbox() as sb:
+            sb.stub("pacman", stdout="a 2-1\nc 1-1\n",
+                    responses={"-U": ("", 1), "-R": ("", 0)})
+            make_checkpoint(sb, "20260101T000000Z", "a 1-1\n",
+                            etc={"x.conf": "saved\n"})
+            cache_file(sb, "a-1-1-x86_64.pkg.tar.zst")
+            os.makedirs(sb.path("etc"))
+            with open(sb.path("etc", "x.conf"), "w") as f:
+                f.write("changed\n")
+            r = sb.run(SCRIPT, "--etc", input="y\n")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("FAILED", r.stderr)
+            self.assertNotIn("Done.", r.stdout)
+            self.assertEqual([c for c in sb.calls("pacman") if c[:1] == ["-R"]], [])
+            with open(sb.path("etc", "x.conf")) as f:
+                self.assertEqual(f.read(), "changed\n")
+
+    def test_stray_dir_ignored(self):
+        with Sandbox() as sb:
+            sb.stub("pacman", stdout="a 2-1\n", responses=QUIET)
+            make_checkpoint(sb, "20260101T000000Z", "a 1-1\n")
+            os.makedirs(sb.path("var", "lib", "waldrich", "checkpoints", "20260105T000000Z"))
+            p = cache_file(sb, "a-1-1-x86_64.pkg.tar.zst")
+            r = sb.run(SCRIPT, input="y\n")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("20260101T000000Z", r.stdout)
+            self.assertEqual(installs(sb), [["-U", "--noconfirm", p]])
+            r = sb.run(SCRIPT, "--list")
+            self.assertNotIn("20260105T000000Z", r.stdout)
+
+    def test_epoch_cache_and_url(self):
+        with Sandbox() as sb:
+            sb.stub("pacman", stdout="foo 2-1\nbar 2-1\n", responses=QUIET)
+            make_checkpoint(sb, "20260101T000000Z", "foo 1:2-1\nbar 1:1-1\n")
+            p = cache_file(sb, "foo-1:2-1-x86_64.pkg.tar.zst")
+            r = sb.run(SCRIPT, input="y\ny\n")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(installs(sb), [[
+                "-U", "--noconfirm", p,
+                "https://archive.archlinux.org/packages/b/bar/"
+                "bar-1:1-1-x86_64.pkg.tar.zst"]])
+
     def test_etc_untouched_without_flag(self):
         with Sandbox() as sb:
             sb.stub("pacman", stdout="a 1-1\n", responses=QUIET)
