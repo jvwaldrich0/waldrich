@@ -158,10 +158,10 @@ def test_dock_identifiers():
 
 def test_dock_config_folder_is_waldrich_dock():
     # the spec's config folder wins over the `waldrichdock` identifier rule
-    assert _dock("~/.config/betterdockrc") == "~/.config/waldrich-dockrc"
+    assert _dock("~/.config/betterdockrc") == "~/.config/waldrichdockrc"
     assert _dock("~/.config/betterdock/layouts") == "~/.config/waldrich-dock/layouts"
     assert _dock('configPath() + QStringLiteral("/betterdock")') == 'configPath() + QStringLiteral("/waldrich-dock")'
-    assert _dock('configPath() + QStringLiteral("/betterdockrc")') == 'configPath() + QStringLiteral("/waldrich-dockrc")'
+    assert _dock('configPath() + QStringLiteral("/betterdockrc")') == 'configPath() + QStringLiteral("/waldrichdockrc")'
     assert _dock('QStringLiteral("betterdock/templates/")') == 'QStringLiteral("waldrich-dock/templates/")'
     assert _dock('QDir(p).mkdir(QStringLiteral("betterdock"))') == 'QDir(p).mkdir(QStringLiteral("waldrich-dock"))'
     assert _dock('c + QStringLiteral("/betterdock/templates/")') == 'c + QStringLiteral("/waldrich-dock/templates/")'

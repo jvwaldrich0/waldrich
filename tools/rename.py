@@ -72,7 +72,7 @@ DOCK_RULES = [
     ("dock-id", _compile(r"lu\.waldrich\.BetterDock"), "lu.waldrich.Dock"),
     ("dock-id", _compile(r"lu\.waldrich\.betterdock"), "lu.waldrich.dock"),
     ("dock-id", _compile(r"lu/waldrich/betterdock"), "lu/waldrich/dock"),
-    ("dock-config", _compile(r"betterdockrc"), "waldrich-dockrc"),
+    ("dock-config", _compile(r"betterdockrc"), "waldrichdockrc"),
     ("dock-config", _compile(r"\.config/betterdock(?![A-Za-z0-9_-])"), ".config/waldrich-dock"),
     ("dock-config", _compile(r'QStringLiteral\("/betterdock"\)'), 'QStringLiteral("/waldrich-dock")'),
     ("dock-config", _compile(r'(?<=")(/?)betterdock(?=/(?:templates|dummy|My |\.multiple)|/")'),
