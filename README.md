@@ -1,6 +1,6 @@
 # Waldrich
 
-A desktop built on Arch Linux and KDE Plasma, whose apps work together. Its look is [Vitro](https://github.com/jvwaldrich0/vitro). Each app lives in its own repository and is here as a submodule.
+A desktop built on Arch Linux and KDE Plasma, whose apps work together. Its look is [Vitro](https://github.com/jvwaldrich0/vitro).
 
 The shell:
 
@@ -38,7 +38,8 @@ The apps:
 ## Get them all
 
 ```sh
-git clone --recurse-submodules https://github.com/jvwaldrich0/waldrich-application
+git clone --recurse-submodules https://github.com/jvwaldrich0/waldrich
+cd waldrich
 ```
 
 To install one, run `./install.sh` in its folder (`./install.py` for the themes). What it needs is in its own README.

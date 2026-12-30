@@ -18,6 +18,11 @@ for arg in "$@"; do
     esac
 done
 
+disks_note() { # also on failure, so it is never missed
+    echo "waldrich-disks needs root. Run it yourself: cd $here/waldrich-disks && ./install.sh ${remove[*]}"
+}
+((dry)) || trap disks_note EXIT
+
 for app in "${apps[@]}"; do
     dir=$here/waldrich-$app
     if ((dry)); then echo "(cd $dir && ./install.sh ${remove[*]})"; continue; fi
@@ -25,5 +30,4 @@ for app in "${apps[@]}"; do
     echo "== waldrich-$app"
     (cd "$dir" && ./install.sh "${remove[@]}")
 done
-
-echo "waldrich-disks needs root. Run it yourself: cd $here/waldrich-disks && ./install.sh ${remove[*]}"
+((dry)) && disks_note
