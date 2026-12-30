@@ -22,13 +22,26 @@ APPS = ["archive", "backup", "calculator", "calendar", "cleaner", "clock",
         "notepad", "shot", "store", "tasks"]
 
 
+# Display names that differ from str.capitalize().
+DISPLAY = {"keepass": "KeePass"}
+
+
+def _camel_names(apps):
+    names = []
+    for a in apps:
+        for n in (DISPLAY.get(a, a.capitalize()), a.capitalize()):
+            if n not in names:
+                names.append(n)
+    return names
+
+
 def _compile(pattern):
     return re.compile(pattern)
 
 
 def build_rules(apps):
     lower = "|".join(apps)
-    camel = "|".join(a.capitalize() for a in apps)
+    camel = "|".join(_camel_names(apps))
     upper = "|".join(a.upper() for a in apps)
     # Leading guard: not glued to the end of a longer alphanumeric word.
     pre = r"(?<![A-Za-z0-9])"
@@ -39,6 +52,7 @@ def build_rules(apps):
          "lu.waldrich.Island"),
         ("prose", _compile(r"\bVitro (" + camel + r")\b"), r"Waldrich \1"),
         ("derived", _compile(pre + r"x-vitro-(" + lower + ")"), r"x-waldrich-\1"),
+        ("derived", _compile(pre + r"x-vitro\.(" + lower + ")"), r"x-waldrich.\1"),
         ("derived", _compile(pre + r"vitro([-_])(" + lower + ")"), r"waldrich\1\2"),
         ("ident", _compile(r"Vitro(" + camel + ")"), r"Waldrich\1"),
         ("ident", _compile(pre + r"VITRO_(" + upper + ")"), r"WALDRICH_\1"),

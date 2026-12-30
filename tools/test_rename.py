@@ -31,6 +31,18 @@ def test_prose():
     assert rename_text("Open it in Vitro Markdown", APPS) == "Open it in Waldrich Markdown"
 
 
+def test_keepass_display_name():
+    assert rename_text("Open Vitro KeePass", APPS) == "Open Waldrich KeePass"
+    assert rename_text("io.github.jvwaldrich0.VitroKeepass", APPS) == "lu.waldrich.Keepass"
+
+
+def test_dotted_mime():
+    assert rename_text("application/x-vitro.clock", APPS) == "application/x-waldrich.clock"
+    for app in ["store", "logs", "calendar", "backup"]:
+        assert rename_text("x-vitro." + app, APPS) == "x-waldrich." + app
+    assert rename_text("x-vitro.unknown", APPS) == "x-vitro.unknown"
+
+
 def test_style_words_untouched():
     for s in ["matches Vitro, the application style", "--vitro-red",
               'QStyleFactory::create("Vitro")', "vitro-themes", "VitroDark",
