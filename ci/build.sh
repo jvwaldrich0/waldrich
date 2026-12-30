@@ -71,14 +71,17 @@ fi
 
 # run: command prefix for build, test and stats steps.
 run=()
-export CCACHE_DIR="${CCACHE_DIR:-$HOME/.ccache}"
 export CCACHE_MAXSIZE="${CCACHE_MAXSIZE:-1G}"
-mkdir -p "$CCACHE_DIR"
 if [[ $uid -eq 0 && ${WALDRICH_CI_INPLACE:-} != 1 ]]; then
     id -u builder >/dev/null 2>&1 || useradd -m builder || exit $?
+    # The default must be reachable by builder: the temp HOME is a root-only directory.
+    export CCACHE_DIR="${CCACHE_DIR:-/home/builder/.ccache}"
+    mkdir -p "$CCACHE_DIR"
     chown -R builder: "$src" "$CCACHE_DIR" || exit $?
     run=(runuser -u builder -- env HOME=/home/builder)
 fi
+export CCACHE_DIR="${CCACHE_DIR:-$HOME/.ccache}"
+mkdir -p "$CCACHE_DIR"
 cd "$src" || exit 2
 echo "waldrich-ci: $name builds as $("${run[@]}" id -un) in $src"
 

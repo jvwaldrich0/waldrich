@@ -32,10 +32,18 @@ jobs:
       # actions/checkout only accepts paths inside the workspace, so move the CI scripts out of it.
       - name: Move CI scripts out of the workspace
         run: mv "$GITHUB_WORKSPACE/.waldrich-ci" "$RUNNER_TEMP/waldrich-ci"
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: /github/home/.ccache
           key: ccache-${{ github.repository }}-${{ github.sha }}
           restore-keys: ccache-${{ github.repository }}-
       - name: Build and test
         run: bash "$RUNNER_TEMP/waldrich-ci/ci/build.sh" "$GITHUB_WORKSPACE"
+      # Compiling is valid even when a test fails, so save the cache unless the run was cancelled.
+      # A key that already exists makes the save warn, not fail; continue-on-error covers the rest.
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          path: /github/home/.ccache
+          key: ccache-${{ github.repository }}-${{ github.sha }}
