@@ -80,6 +80,7 @@ if [[ $uid -eq 0 && ${WALDRICH_CI_INPLACE:-} != 1 ]]; then
     run=(runuser -u builder -- env HOME=/home/builder)
 fi
 cd "$src" || exit 2
+echo "waldrich-ci: $name builds as $("${run[@]}" id -un) in $src"
 
 launcher=()
 if command -v ccache >/dev/null 2>&1; then
