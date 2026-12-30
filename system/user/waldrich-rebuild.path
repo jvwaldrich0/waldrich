@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for Waldrich rebuild requests after KDE/Qt updates
+
+[Path]
+PathChanged=/var/lib/waldrich/rebuild-stamp
+Unit=waldrich-rebuild.service
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,72 @@
+# Packages needed to BUILD Waldrich, one per line. '#' starts a comment.
+# Missing ones stop install.sh. Each was checked against the repos' CMakeLists (find_package or
+# pkg_check_modules) or is the toolchain.
+
+# toolchain
+base-devel
+cmake
+extra-cmake-modules
+gettext
+git
+ninja
+# waldrich-disks runs python at configure time (engine/CMakeLists.txt)
+python
+
+# Qt
+qt6-base
+qt6-declarative
+qt6-shadertools
+qt6-svg
+qt6-tools
+
+# KDE Frameworks and Plasma
+frameworkintegration
+kcalendarcore
+kcmutils
+kcolorscheme
+kconfig
+kcoreaddons
+kglobalaccel
+kguiaddons
+kholidays
+ki18n
+kiconthemes
+kidletime
+kio
+kirigami
+knewstuff
+krunner
+kservice
+kwayland
+kwindowsystem
+layer-shell-qt
+libksysguard
+libplasma
+plasma-activities
+plasma-activities-stats
+plasma-wayland-protocols
+plasma-workspace
+syntax-highlighting
+
+# libraries found by CMake
+botan
+exiv2
+flatpak
+fwupd
+glibmm
+jansson
+libarchive
+libevdev
+libical
+libpsl
+libpulse
+libqalculate
+libsecret
+libxcb
+libyaml
+md4c
+nftables
+parted
+qtkeychain-qt6
+sqlite
+zlib

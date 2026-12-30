@@ -1,33 +1,395 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Install every Waldrich app for the current user, one after the other, or remove them.
-# waldrich-disks installs to /usr/local and needs root, so it is not run here. Store, cleaner and
-# firewall call sudo themselves for their root part.
-# usage: install.sh [--remove] [--dry-run]
+# Install, update, rebuild or remove all of Waldrich for the current user.
+#   install.sh            install or update the 21 apps, the island, the dock and the Vitro theme
+#   install.sh --update   git pull the superproject, its submodules and the siblings, then the same
+#   install.sh --rebuild  rebuild when KDE or Qt changed since the last build (the user unit runs this)
+#   install.sh --system   the root part: packages, Disks, engines, pacman hooks, rollback
+#   install.sh --remove   undo the user install (data and config are kept)
+#   --dry-run             print the steps, change nothing
+# waldrich-disks installs to /usr/local and needs root, so only --system runs it. Store, cleaner
+# and firewall need root for their engines too; --system installs those with --engine.
+# WALDRICH_HERE, WALDRICH_PARENT and WALDRICH_ROOT move the app checkouts, the sibling repos and
+# the root-owned stamp (tests and Task 6 use them). --setup-only is for tests: no deps check, no build.
 set -euo pipefail
-here=$(cd "$(dirname "$0")" && pwd)
+
+self=$(cd "$(dirname "$0")" && pwd) # where this script and its system/ files are
+here=${WALDRICH_HERE:-$self} # the superproject with the app submodules
+parent=${WALDRICH_PARENT:-$(dirname "$here")}
+root=${WALDRICH_ROOT:-}
+state=$HOME/.local/state/waldrich
+github=https://github.com/jvwaldrich0
 
 apps=(calculator connect shot tasks keepass monitor images notepad markdown archive clock
       calendar contacts logs cleaner convert store backup network games firewall)
-remove=() dry=0
-for arg in "$@"; do
-    case $arg in
-        --remove) remove=(--remove) ;;
-        --dry-run) dry=1 ;;
-        *) echo "usage: install.sh [--remove] [--dry-run]" >&2; exit 2 ;;
-    esac
-done
+engines=(store cleaner firewall)
+siblings=(waldrich-island waldrich-dock vitro)
+hooks=(10-waldrich-checkpoint 90-waldrich-rebuild 95-waldrich-paccache)
+units=(waldrich-rebuild.path waldrich-rebuild.service)
+autostarts=(waldrich-island.desktop lu.waldrich.dock.desktop)
+versions_of=(qt6-base kwin plasma-workspace kcoreaddons)
+
+mode=install dry=0
+build_deps=() runtime_deps=() restart_failed=()
+
+usage() { echo "usage: install.sh [--update|--rebuild|--system|--remove] [--dry-run]" >&2; exit 2; }
+
+# ---- helpers: every step goes through these so --dry-run can print it instead ----
+
+run() { # run <command...>
+    if ((dry)); then echo "$*"; else "$@" || exit 1; fi
+}
+soft() { # like run, but a failure only warns
+    if ((dry)); then echo "$*"; else "$@" || echo "warning: $* failed" >&2; fi
+}
+in_dir() { # in_dir <dir> <command...>
+    local dir=$1; shift
+    if ((dry)); then echo "(cd $dir && $*)"; return; fi
+    [[ -d $dir ]] || { echo "$dir is missing (run: git submodule update --init)" >&2; exit 1; }
+    (cd "$dir" && "$@") || exit 1
+}
+step() { echo "== $1"; } # the rebuild reads the last one from the log to name the failing repo
+notify() { # a missing notification daemon never fails the rebuild
+    notify-send -a Waldrich "$@" || true
+}
+list_from() { # list_from <file>: the package names in it; a missing or empty file is an error
+    local out
+    [[ -r $1 ]] || { echo "Cannot read $1" >&2; return 1; }
+    out=$(awk '{ sub(/#.*/, ""); for (i = 1; i <= NF; i++) print $i }' "$1") || return 1
+    [[ -n $out ]] || { echo "$1 lists no packages" >&2; return 1; }
+    printf '%s\n' "$out"
+}
+load_deps() {
+    local build runtime
+    build=$(list_from "$self/system/deps-build.txt") || return 1
+    runtime=$(list_from "$self/system/deps-runtime.txt") || return 1
+    mapfile -t build_deps <<< "$build"
+    mapfile -t runtime_deps <<< "$runtime"
+}
 
 disks_note() { # also on failure, so it is never missed
-    echo "waldrich-disks needs root. Run it yourself: cd $here/waldrich-disks && ./install.sh ${remove[*]}"
+    if [[ $mode == remove ]]; then
+        echo "waldrich-disks needs root. To remove it, run: cd $here/waldrich-disks && ./install.sh --remove"
+    else
+        echo "waldrich-disks needs root. Run: $self/install.sh --system  (or: cd $here/waldrich-disks && ./install.sh)"
+    fi
 }
-((dry)) || trap disks_note EXIT
 
-for app in "${apps[@]}"; do
-    dir=$here/waldrich-$app
-    if ((dry)); then echo "(cd $dir && ./install.sh ${remove[*]})"; continue; fi
-    [[ -x $dir/install.sh ]] || { echo "waldrich-$app: no install.sh (run: git submodule update --init)" >&2; exit 1; }
-    echo "== waldrich-$app"
-    (cd "$dir" && ./install.sh "${remove[@]}")
-done
-if ((dry)); then disks_note; fi
+# ---- before building ----
+
+refuse() { echo "$1" >&2; ((dry)); } # fails the check, except in a dry run, which still shows the plan
+
+check_platform() { # Arch with Plasma 6
+    local v
+    [[ -f $root/etc/arch-release ]] || { refuse "This is not Arch Linux ($root/etc/arch-release is missing)."; return; }
+    command -v pacman > /dev/null || { refuse "pacman was not found. Waldrich needs Arch Linux."; return; }
+    v=$(pacman -Q plasma-workspace 2> /dev/null | awk '$1 == "plasma-workspace" { print $2 }') || true
+    [[ -n $v ]] || { refuse "plasma-workspace is not installed. Waldrich needs Plasma 6."; return; }
+    [[ $v == 6.* ]] || { refuse "Plasma $v found. Waldrich needs Plasma 6."; return; }
+}
+
+check_deps() { # missing build packages stop the install; missing runtime ones only warn
+    local missing rc=0
+    load_deps || return 1
+    missing=$(pacman -T "${runtime_deps[@]}") || true
+    [[ -z $missing ]] || echo "Optional packages missing: ${missing//$'\n'/ } (./install.sh --system installs them)" >&2
+    missing=$(pacman -T "${build_deps[@]}") || rc=$?
+    ((rc)) || return 0
+    if [[ -z $missing ]]; then refuse "Could not check the packages (pacman -T failed with $rc)."; return; fi
+    refuse "Missing packages. Run: sudo pacman -S --needed ${missing//$'\n'/ }  (or ./install.sh --system)"
+}
+
+preflight() { check_platform && check_deps; }
+
+ensure_siblings() {
+    local name
+    for name in "${siblings[@]}"; do
+        [[ -e $parent/$name ]] || run git clone "$github/$name.git" "$parent/$name"
+    done
+}
+
+# ---- setup: environment, units, autostart ----
+
+env_content() {
+    cat <<'EOF'
+# Generated by Waldrich install.sh: the island, the dock and the theme install C++ plugins and QML
+# modules into ~/.local, which is not a system prefix. The guards keep the paths from being added twice.
+prepend() {  # prepend <var> <dir>
+    local cur=${!1:-}
+    case ":$cur:" in
+        *":$2:"*) return 0 ;;
+    esac
+    export "$1=$2${cur:+:$cur}"
+}
+
+prepend QML_IMPORT_PATH "$HOME/.local/lib/qml"
+prepend QT_PLUGIN_PATH  "$HOME/.local/lib/plugins"
+
+unset -f prepend
+EOF
+}
+
+write_env_file() {
+    local file=$HOME/.config/plasma-workspace/env/waldrich.sh
+    if ((dry)); then echo "write $file (only if its content differs)"; return; fi
+    if env_content | cmp -s - "$file" 2> /dev/null; then return 0; fi
+    mkdir -p "$(dirname "$file")"
+    env_content > "$file"
+}
+
+write_install_path() { # the user service reads this to find install.sh
+    local file=$HOME/.local/share/waldrich/install-path
+    if ((dry)); then echo "write $file ($self/install.sh)"; return; fi
+    mkdir -p "$(dirname "$file")"
+    echo "$self/install.sh" > "$file"
+}
+
+install_units() {
+    local unit dest=$HOME/.config/systemd/user
+    for unit in "${units[@]}"; do
+        if ((dry)); then echo "install -Dm644 $self/system/user/$unit $dest/$unit"
+        elif ! cmp -s "$self/system/user/$unit" "$dest/$unit" 2> /dev/null; then
+            install -Dm644 "$self/system/user/$unit" "$dest/$unit"
+        fi
+    done
+    soft systemctl --user daemon-reload
+    soft systemctl --user enable --now waldrich-rebuild.path
+    soft systemctl --user enable waldrich-rebuild.service
+}
+
+install_autostart() { # copies the entries the island and the dock installed, never over a file that exists
+    local name src dest
+    for name in "${autostarts[@]}"; do
+        src=$HOME/.local/share/applications/$name dest=$HOME/.config/autostart/$name
+        if ((dry)); then echo "install -Dm644 $src $dest (only if missing)"; continue; fi
+        if [[ -e $dest ]]; then continue; fi
+        if [[ -f $src ]]; then install -Dm644 "$src" "$dest"
+        else echo "note: $src is missing, so there is no autostart entry for $name" >&2; fi
+    done
+}
+
+# plugin and QML paths for children that run before the next login (the theme check, the restarts)
+export_paths() {
+    case ":${QT_PLUGIN_PATH:-}:" in *":$HOME/.local/lib/plugins:"*) ;;
+        *) export QT_PLUGIN_PATH=$HOME/.local/lib/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH} ;; esac
+    case ":${QML_IMPORT_PATH:-}:" in *":$HOME/.local/lib/qml:"*) ;;
+        *) export QML_IMPORT_PATH=$HOME/.local/lib/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH} ;; esac
+}
+
+setup_user() {
+    write_env_file
+    write_install_path
+    install_units
+}
+
+# ---- building ----
+
+drop_stale_build() { # drop_stale_build <source dir> <build dir name>: a cache from another checkout path breaks cmake
+    local src=$1 name=$2 build cached
+    build=$src/$name
+    [[ -f $build/CMakeCache.txt ]] || return 0
+    cached=$(sed -n 's/^CMAKE_HOME_DIRECTORY:[A-Z]*=//p' "$build/CMakeCache.txt" | head -n 1)
+    [[ $cached != "$src" ]] || return 0
+    case $build in
+        "$src"/build | "$src"/build-waldrich) ;;
+        *) echo "refusing to remove $build" >&2; exit 1 ;;
+    esac
+    echo "removing stale build directory $build (it was configured for ${cached:-another source})"
+    if ((dry)); then return 0; fi
+    rm -rf -- "$build"
+}
+
+cmake_build() { # cmake_build <dir> [extra cmake args]
+    local dir=$1; shift
+    drop_stale_build "$dir" build-waldrich
+    in_dir "$dir" cmake -S . -B build-waldrich -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_PREFIX_PATH="$HOME/.local" -DCMAKE_INSTALL_PREFIX="$HOME/.local" "$@"
+    in_dir "$dir" cmake --build build-waldrich -j"${JOBS:-$(nproc)}"
+    in_dir "$dir" cmake --install build-waldrich
+}
+
+build_apps() {
+    local app
+    for app in "${apps[@]}"; do
+        step "waldrich-$app"
+        drop_stale_build "$here/waldrich-$app" build
+        in_dir "$here/waldrich-$app" ./install.sh
+    done
+}
+
+build_island() { step waldrich-island; cmake_build "$parent/waldrich-island"; }
+
+build_dock() {
+    step waldrich-dock
+    cmake_build "$parent/waldrich-dock" -DKDE_INSTALL_QTPLUGINDIR=lib/plugins \
+        -DKDE_INSTALL_PLUGINDIR=lib/plugins -DKDE_INSTALL_QMLDIR=lib/qml -DBUILD_TESTING=OFF
+}
+
+build_theme() { # its install.sh refuses unless QT_PLUGIN_PATH has ~/.local/lib/plugins
+    step vitro
+    export_paths
+    in_dir "$parent/vitro" env "QT_PLUGIN_PATH=$QT_PLUGIN_PATH" ./install.sh
+}
+
+record_built() {
+    if ((dry)); then echo "pacman -Q ${versions_of[*]} > $state/built-against"; return; fi
+    # explicit exits: in a rebuild this runs where errexit is off
+    mkdir -p "$state" || exit 1
+    pacman -Q "${versions_of[@]}" > "$state/built-against.tmp" || exit 1
+    mv "$state/built-against.tmp" "$state/built-against" || exit 1
+}
+
+build_all() { build_apps; build_island; build_dock; build_theme; step built-against; record_built; }
+
+# ---- modes ----
+
+do_install() {
+    preflight || exit 1
+    ensure_siblings
+    setup_user
+    build_all
+    install_autostart
+}
+
+do_update() {
+    local name dirty
+    # --remote follows each submodule's branch; a plain update would rewind the ones ahead of the superproject
+    dirty=$(git -C "$here" submodule foreach --quiet 'git diff --quiet && git diff --cached --quiet || echo "$displaypath"') ||
+        { echo "Could not check the submodules for changes." >&2; exit 1; }
+    if [[ -n $dirty ]]; then
+        echo "Uncommitted changes in: ${dirty//$'\n'/ }. Commit or stash them, then run --update again." >&2
+        exit 1
+    fi
+    run git -C "$here" pull --ff-only
+    run git -C "$here" submodule update --init --remote --merge
+    for name in "${siblings[@]}"; do
+        if [[ -e $parent/$name ]]; then run git -C "$parent/$name" pull --ff-only; fi
+    done
+    # the pull may have changed this script, so the install runs the new one
+    if ((dry)); then exec "$self/install.sh" --dry-run; fi
+    exec "$self/install.sh"
+}
+
+# restart_apps <name...>: stop them, wait for them to go, start them again outside this service's
+# cgroup (the oneshot unit kills its children when it ends). Failures go to restart_failed.
+restart_apps() {
+    local p i
+    local env=(--setenv=QT_PLUGIN_PATH --setenv=QML_IMPORT_PATH) # bare form: copy the value from here
+    restart_failed=()
+    for p in "$@"; do soft pkill -u "$(id -u)" -x "$p"; done
+    for p in "$@"; do
+        if ((dry)); then echo "wait until $p has exited (5 s at most)"; continue; fi
+        for ((i = 0; i < 50; i++)); do pgrep -u "$(id -u)" -x "$p" > /dev/null || break; sleep 0.1; done
+    done
+    for p in "$@"; do
+        if ((dry)); then
+            echo "systemd-run --user --collect --unit=waldrich-restart-$p -p PartOf=graphical-session.target ${env[*]} -- $HOME/.local/bin/$p"
+        elif pgrep -u "$(id -u)" -x "$p" > /dev/null; then restart_failed+=("$p") # still alive: no second copy
+        elif ! systemd-run --user --collect --unit="waldrich-restart-$p" -p PartOf=graphical-session.target "${env[@]}" -- "$HOME/.local/bin/$p" > /dev/null; then
+            restart_failed+=("$p")
+        fi
+    done
+    ((${#restart_failed[@]} == 0))
+}
+
+autostart_of() { # the autostart entry of a restartable app
+    case $1 in waldrich-island) echo waldrich-island.desktop ;; *) echo lu.waldrich.dock.desktop ;; esac
+}
+
+do_rebuild() {
+    local stamp=$root/var/lib/waldrich/rebuild-stamp built=$state/built-against
+    local log=$state/rebuild.log running=() ok=1 repo p
+    [[ -f $stamp ]] || return 0
+    if [[ -f $built && $(< "$stamp") == "$(< "$built")" ]]; then return 0; fi
+
+    notify "Rebuilding Waldrich" "KDE or Qt was updated."
+    if ((dry)); then
+        { preflight && ensure_siblings && build_all; } && ok=0
+    else
+        mkdir -p "$state"
+        # every step exits on failure, so the subshell stops at the first broken repo
+        (preflight || exit 1; ensure_siblings; build_all) > "$log" 2>&1 && ok=0
+    fi
+    if ((ok)); then
+        repo=$(grep '^== ' "$log" 2> /dev/null | tail -1 | cut -c4- || true)
+        notify "Waldrich rebuild failed" "${repo:-setup} — see $log"
+        return 1
+    fi
+    # decided after the build: an app that started meanwhile, or has an autostart entry, comes back
+    for p in waldrich-island waldrichdock; do
+        if pgrep -u "$(id -u)" -x "$p" > /dev/null || [[ -e $HOME/.config/autostart/$(autostart_of "$p") ]]; then
+            running+=("$p")
+        fi
+    done
+    export_paths
+    if ! restart_apps "${running[@]}"; then
+        echo "could not restart: ${restart_failed[*]}" >> "$log"
+        notify "Waldrich rebuild failed" "could not restart ${restart_failed[*]} — see $log"
+        return 1
+    fi
+    notify "Waldrich is up to date"
+}
+
+do_system() {
+    local name
+    load_deps || exit 1
+    run sudo pacman -S --needed "${build_deps[@]}" "${runtime_deps[@]}" pacman-contrib
+    in_dir "$here/waldrich-disks" ./install.sh
+    for name in "${engines[@]}"; do in_dir "$here/waldrich-$name" ./install.sh --engine; done
+    run sudo install -Dm755 "$self/system/mark-rebuild" /usr/local/libexec/waldrich/mark-rebuild
+    run sudo install -Dm755 "$self/system/checkpoint" /usr/local/libexec/waldrich/checkpoint
+    run sudo install -Dm755 "$self/system/waldrich-rollback" /usr/local/bin/waldrich-rollback
+    for name in "${hooks[@]}"; do
+        run sudo install -Dm644 "$self/system/hooks/$name.hook" "/etc/pacman.d/hooks/$name.hook"
+    done
+    run sudo install -dm755 /var/lib/waldrich
+}
+
+attempt() { # attempt <command...>: a failure warns and is remembered, the removal goes on
+    ( "$@" ) || { echo "warning: $* failed" >&2; failed=1; }
+}
+
+do_remove() {
+    local app dir name failed=0
+    for app in "${apps[@]}"; do
+        if [[ ! -d $here/waldrich-$app ]] && ((!dry)); then echo "waldrich-$app is not checked out, skipped" >&2; continue; fi
+        attempt in_dir "$here/waldrich-$app" ./install.sh --remove
+    done
+    for name in waldrich-island waldrich-dock; do
+        dir=$parent/$name
+        if ((dry)); then echo "(cd $dir && xargs -d '\n' rm -f -- < build-waldrich/install_manifest.txt)"
+        elif [[ -f $dir/build-waldrich/install_manifest.txt ]]; then
+            attempt eval 'cd "$dir" && xargs -d "\n" rm -f -- < build-waldrich/install_manifest.txt'
+        else echo "$name: no install manifest, nothing to remove" >&2; fi
+    done
+    if [[ -d $parent/vitro ]] || ((dry)); then attempt in_dir "$parent/vitro" ./install.sh --remove; fi
+    soft systemctl --user disable --now waldrich-rebuild.path
+    soft systemctl --user disable waldrich-rebuild.service
+    for name in "${units[@]}"; do attempt run rm -f "$HOME/.config/systemd/user/$name"; done
+    soft systemctl --user daemon-reload
+    attempt run rm -f "$HOME/.config/plasma-workspace/env/waldrich.sh" "$HOME/.local/share/waldrich/install-path"
+    for name in "${autostarts[@]}"; do attempt run rm -f "$HOME/.config/autostart/$name"; done
+    return "$failed"
+}
+
+main() {
+    local arg
+    for arg in "$@"; do
+        case $arg in
+            --dry-run) dry=1 ;;
+            --update|--rebuild|--system|--remove|--setup-only)
+                [[ $mode == install ]] || usage
+                mode=${arg#--} ;;
+            *) usage ;;
+        esac
+    done
+    case $mode in
+        install) ((dry)) || trap disks_note EXIT; do_install; ((!dry)) || disks_note ;;
+        update) do_update ;;
+        rebuild) do_rebuild ;;
+        system) do_system ;;
+        remove) ((dry)) || trap disks_note EXIT; do_remove; ((!dry)) || disks_note ;;
+        setup-only) setup_user; install_autostart ;;
+    esac
+}
+main "$@"

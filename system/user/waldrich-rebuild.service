@@ -1,0 +1,9 @@
+[Unit]
+Description=Rebuild Waldrich after KDE/Qt updates
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bash -c 'exec "$(cat %h/.local/share/waldrich/install-path)" --rebuild'
+
+[Install]
+WantedBy=default.target

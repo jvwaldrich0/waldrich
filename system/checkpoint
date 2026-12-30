@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Save a light checkpoint (package list + /etc) before a pacman transaction.
+# Runs as a PreTransaction hook. It never fails: a checkpoint must not stop pacman.
+set -euo pipefail
+
+ROOT="${WALDRICH_ROOT:-}"
+KEEP=5
+STATE="$ROOT/var/lib/waldrich"
+CHECKPOINTS="$STATE/checkpoints"
+
+take_checkpoint() {
+    local name dir n=2
+
+    mkdir -p "$CHECKPOINTS" || return 1
+    name="$(date -u +%Y%m%dT%H%M%SZ)" || return 1
+    while [ -e "$CHECKPOINTS/$name" ]; do
+        name="${name%-*}-$n"
+        n=$((n + 1))
+    done
+    dir="$CHECKPOINTS/$name"
+    mkdir -m 0700 "$dir" || return 1
+
+    if ! save_into "$dir"; then
+        rm -rf -- "$dir"
+        return 1
+    fi
+
+    prune
+}
+
+save_into() {
+    local dir="$1" reason=""
+    pacman -Q > "$dir/packages" || return 1
+    local rc=0
+    tar --zstd -C "$ROOT/" -cf "$dir/etc.tar.zst" etc || rc=$?
+    if [ "$rc" -eq 1 ]; then
+        # 1 means a file changed while it was read: the archive is still usable
+        echo "waldrich: a file in /etc changed while the checkpoint was written" >&2 || true
+    elif [ "$rc" -ne 0 ]; then
+        return 1
+    fi
+    if [ -r "/proc/$PPID/cmdline" ]; then
+        reason="$(tr '\0' ' ' < "/proc/$PPID/cmdline" 2>/dev/null || true)"
+    fi
+    printf '%s\n' "$reason" > "$dir/reason" || return 1
+}
+
+prune() {
+    local -a all=()
+    local entry i
+    while IFS= read -r entry; do
+        all+=("$entry")
+    done < <(ls -1 "$CHECKPOINTS" | sort)
+    for ((i = 0; i < ${#all[@]} - KEEP; i++)); do
+        rm -rf -- "${CHECKPOINTS:?}/${all[i]}"
+    done
+}
+
+if ! take_checkpoint; then
+    echo "waldrich: checkpoint skipped: could not write to $CHECKPOINTS" || true
+fi
+exit 0
