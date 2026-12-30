@@ -12,7 +12,7 @@ jobs:
     container: archlinux:latest
     timeout-minutes: 10
     steps:
-      - run: pacman -Syu --noconfirm --needed python shellcheck git
+      - run: pacman -Syu --noconfirm --needed python shellcheck git diffutils
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s tests -v
       - run: shellcheck -x install.sh system/checkpoint system/mark-rebuild system/waldrich-rollback ci/*.sh tools/*.sh
