@@ -15,15 +15,15 @@ jobs="$(nproc)"
 
 repos=(
   "$root"/waldrich-{archive,backup,calculator,calendar,cleaner,clock,connect,contacts,convert,disks,firewall,games,images,keepass,logs,markdown,monitor,network,notepad,shot,store,tasks} "$root"/vitro-themes
-  "$projects/dynamic-island"
-  "$projects/better-dock"
+  "$projects/waldrich-island"
+  "$projects/waldrich-dock"
 )
 
 extra_flags() {
   case "$(basename "$1")" in
     waldrich-disks)    echo "-DBUILD_ENGINE=ON -DBUILD_INTERFACE=ON" ;;
-    dynamic-island) echo "-DCMAKE_PREFIX_PATH=$HOME/.local" ;;
-    better-dock)    echo "-DCMAKE_PREFIX_PATH=$HOME/.local -DCMAKE_INSTALL_PREFIX=$HOME/.local -DKDE_INSTALL_QTPLUGINDIR=lib/plugins -DKDE_INSTALL_PLUGINDIR=lib/plugins -DKDE_INSTALL_QMLDIR=lib/qml" ;;
+    waldrich-island) echo "-DCMAKE_PREFIX_PATH=$HOME/.local" ;;
+    waldrich-dock)   echo "-DCMAKE_PREFIX_PATH=$HOME/.local -DCMAKE_INSTALL_PREFIX=$HOME/.local -DKDE_INSTALL_QTPLUGINDIR=lib/plugins -DKDE_INSTALL_PLUGINDIR=lib/plugins -DKDE_INSTALL_QMLDIR=lib/qml" ;;
   esac
 }
 

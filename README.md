@@ -14,9 +14,9 @@ The apps:
 | [Calculator](https://github.com/jvwaldrich0/waldrich-calculator) | A calculator with basic, scientific, programmer and converter modes |
 | [Disks](https://github.com/jvwaldrich0/waldrich-disks) | A partition manager with the engine of GParted |
 | [Connect](https://github.com/jvwaldrich0/waldrich-connect) | A window for KDE Connect |
-| [Shot](https://github.com/jvwaldrich0/waldrich-shot) | Screenshots with the tools and the keys of Flameshot |
+| [Screenshot](https://github.com/jvwaldrich0/waldrich-shot) | Screenshots with the tools and the keys of Flameshot |
 | [Tasks](https://github.com/jvwaldrich0/waldrich-tasks) | A to-do list, on its own or in step with Todoist |
-| [Keepass](https://github.com/jvwaldrich0/waldrich-keepass) | A password manager for the vaults of KeePassXC |
+| [KeePass](https://github.com/jvwaldrich0/waldrich-keepass) | A password manager for the vaults of KeePassXC |
 | [Monitor](https://github.com/jvwaldrich0/waldrich-monitor) | A system monitor, by app and by process |
 | [Images](https://github.com/jvwaldrich0/waldrich-images) | An image viewer, with crop and turn |
 | [Notepad](https://github.com/jvwaldrich0/waldrich-notepad) | A text editor that never loses text |
@@ -43,6 +43,8 @@ cd waldrich
 ```
 
 To install one, run `./install.sh` in its folder (`./install.py` for the themes). What it needs is in its own README.
+
+Or install all of them at once with the top-level `./install.sh`.
 
 ## Update
 
