@@ -254,6 +254,7 @@ do_install() {
 do_update() {
     local name dirty
     # --remote follows each submodule's branch; a plain update would rewind the ones ahead of the superproject
+    # shellcheck disable=SC2016  # $displaypath is expanded by git submodule foreach, not here
     dirty=$(git -C "$here" submodule foreach --quiet 'git diff --quiet && git diff --cached --quiet || echo "$displaypath"') ||
         { echo "Could not check the submodules for changes." >&2; exit 1; }
     if [[ -n $dirty ]]; then
@@ -357,8 +358,10 @@ do_remove() {
     done
     for name in waldrich-island waldrich-dock; do
         dir=$parent/$name
+        # shellcheck disable=SC2028  # echo prints the command; the \n is for xargs
         if ((dry)); then echo "(cd $dir && xargs -d '\n' rm -f -- < build-waldrich/install_manifest.txt)"
         elif [[ -f $dir/build-waldrich/install_manifest.txt ]]; then
+            # shellcheck disable=SC2016  # eval expands $dir
             attempt eval 'cd "$dir" && xargs -d "\n" rm -f -- < build-waldrich/install_manifest.txt'
         else echo "$name: no install manifest, nothing to remove" >&2; fi
     done
