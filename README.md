@@ -59,6 +59,17 @@ Other options:
 
 To install one app, run `./install.sh` in its folder (`./install.py` for the themes). What it needs is in its own README.
 
+### The island and the dock
+
+They are two programs that start, stop and restart together with your session, each as a service of its own: a crash of one brings back only that one. **Island and Dock** in the app menu opens the settings of the island, with a way to those of the dock and back.
+
+```sh
+systemctl --user restart waldrich-shell.target   # or stop, or start
+systemctl --user status waldrich-island waldrich-dock
+```
+
+To start only one of them with the session, turn the other off in its own settings. An update keeps that. The autostart entries of earlier versions are replaced by the services the next time `install.sh` runs in your session; a copy that is already running stays until you log in again.
+
 ### After a KDE or Qt update
 
 When an update changes Qt, KDE Frameworks, Plasma or KWin, the pacman hook records the new versions. Waldrich then rebuilds itself in your session and restarts the island and the dock. You get a notification when it starts and when it ends. If it fails, the notification names the repository, and the full log is in `~/.local/state/waldrich/rebuild.log`. If you were logged out during the update, the rebuild runs at your next login.

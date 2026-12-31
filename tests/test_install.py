@@ -15,7 +15,7 @@ NEWER = VERSIONS.replace("6.9.1", "6.9.2")
 def sandbox_for_install(sb, siblings=("waldrich-island", "waldrich-dock", "vitro")):
     """Stub the commands install.sh calls and build a fake parent dir of siblings."""
     sb.stub("pacman", stdout=VERSIONS, responses={"-T": ("", 0)})
-    for name in ("git", "cmake", "systemctl", "notify-send", "pkill", "systemd-run", "sudo"):
+    for name in ("git", "cmake", "systemctl", "notify-send", "pkill", "sudo"):
         sb.stub(name)
     sb.stub("pgrep", rc=1)
     write(sb.path("etc/arch-release"), "")
@@ -127,9 +127,6 @@ class InstallTest(unittest.TestCase):
     def test_env_file_idempotent(self):
         with Sandbox() as sb:
             env = sandbox_for_install(sb)
-            apps = sb.path("home/.local/share/applications")
-            write(os.path.join(apps, "waldrich-island.desktop"), "[Desktop Entry]\nName=Island\n")
-            write(os.path.join(apps, "lu.waldrich.dock.desktop"), "[Desktop Entry]\nName=Dock\n")
             r = sb.run(SCRIPT, "--setup-only", env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
             envfile = sb.path("home/.config/plasma-workspace/env/waldrich.sh")
@@ -142,22 +139,61 @@ class InstallTest(unittest.TestCase):
             mtime = os.stat(envfile).st_mtime_ns
             with open(sb.path("home/.local/share/waldrich/install-path")) as f:
                 self.assertEqual(f.read().strip(), os.path.join(REPO, "install.sh"))
-            for unit in ("waldrich-rebuild.path", "waldrich-rebuild.service"):
+            for unit in ("waldrich-rebuild.path", "waldrich-rebuild.service", "waldrich-shell.target"):
                 self.assertTrue(os.path.exists(sb.path("home/.config/systemd/user", unit)))
-            autostart = sb.path("home/.config/autostart/waldrich-island.desktop")
-            self.assertTrue(os.path.exists(autostart))
-            self.assertTrue(os.path.exists(sb.path("home/.config/autostart/lu.waldrich.dock.desktop")))
-            write(autostart, "[Desktop Entry]\nName=Mine\n")
+            with open(sb.path("home/.local/share/applications/lu.waldrich.Shell.desktop")) as f:
+                self.assertIn(f"Exec={sb.path('home')}/.local/bin/waldrich-island --settings", f.read())
 
             r = sb.run(SCRIPT, "--setup-only", env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
             with open(envfile) as f:
                 self.assertEqual(f.read(), first)
             self.assertEqual(os.stat(envfile).st_mtime_ns, mtime)
-            with open(autostart) as f:
-                self.assertEqual(f.read(), "[Desktop Entry]\nName=Mine\n")
             enables = [c for c in sb.calls("systemctl") if "enable" in c]
             self.assertTrue(all(c[:2] == ["--user", "enable"] for c in enables))
+
+    def enabled(self, sb):
+        return [c[2] for c in sb.calls("systemctl") if c[:2] == ["--user", "enable"] and len(c) == 3]
+
+    def test_autostart_entries_become_services_once(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            entries = [sb.path("home/.config/autostart", n) for n in ("waldrich-island.desktop", "lu.waldrich.dock.desktop")]
+            for entry in entries:
+                write(entry, "[Desktop Entry]\nName=Old\n")
+            self.assertEqual(sb.run(SCRIPT, "--setup-only", env=env).returncode, 0)
+            for name in ("waldrich-shell.target", "waldrich-island.service", "waldrich-dock.service"):
+                self.assertEqual(self.enabled(sb).count(name), 1)
+            self.assertEqual([e for e in entries if os.path.exists(e)], [])
+            # turned off since: another install leaves it off
+            self.assertEqual(sb.run(SCRIPT, "--setup-only", env=env).returncode, 0)
+            self.assertEqual(self.enabled(sb).count("waldrich-dock.service"), 1)
+            # turned on where systemd had no session: that entry moves over too
+            write(entries[1], "[Desktop Entry]\nName=New\n")
+            self.assertEqual(sb.run(SCRIPT, "--setup-only", env=env).returncode, 0)
+            self.assertEqual(self.enabled(sb).count("waldrich-dock.service"), 2)
+            self.assertEqual(self.enabled(sb).count("waldrich-island.service"), 1)
+            self.assertFalse(os.path.exists(entries[1]))
+
+    def test_a_disabled_autostart_entry_stays_off(self):
+        with Sandbox() as sb:
+            env = sandbox_for_install(sb)
+            write(sb.path("home/.config/autostart/waldrich-island.desktop"), "[Desktop Entry]\nHidden=true\n")
+            self.assertEqual(sb.run(SCRIPT, "--setup-only", env=env).returncode, 0)
+            self.assertNotIn("waldrich-island.service", self.enabled(sb))
+            self.assertIn("waldrich-dock.service", self.enabled(sb))
+
+    def test_entries_stay_when_the_services_cannot_be_enabled(self):
+        for stub in ("[[ $2 != is-active ]]", "[[ $2 != enable ]]"):
+            with self.subTest(stub), Sandbox() as sb:
+                env = sandbox_for_install(sb)
+                systemctl = os.path.join(sb.bin, "systemctl")
+                write(systemctl, f"#!/usr/bin/env bash\n{stub}\n")
+                os.chmod(systemctl, 0o755)
+                entry = sb.path("home/.config/autostart/waldrich-island.desktop")
+                write(entry, "[Desktop Entry]\nName=Old\n")
+                self.assertEqual(sb.run(SCRIPT, "--setup-only", env=env).returncode, 0)
+                self.assertTrue(os.path.exists(entry))
 
     def test_env_file_works_when_sourced(self):
         with Sandbox() as sb:
@@ -201,7 +237,7 @@ class InstallTest(unittest.TestCase):
             r = sb.run(SCRIPT, "--update", "--remove", env=env)
             self.assertEqual(r.returncode, 2)
 
-    def test_rebuild_restarts_through_systemd_run(self):
+    def test_rebuild_restarts_through_the_services(self):
         with Sandbox() as sb:
             env = sandbox_for_install(sb)
             sb.stub("pgrep", rc=0)  # both apps are running
@@ -209,12 +245,10 @@ class InstallTest(unittest.TestCase):
             write(sb.path("home/.local/state/waldrich/built-against"), VERSIONS)
             r = sb.run(SCRIPT, "--rebuild", "--dry-run", env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
-            for app in ("waldrich-island", "waldrichdock"):
-                self.assertIn(f"systemd-run --user --collect --unit=waldrich-restart-{app} "
-                              f"-p PartOf=graphical-session.target --setenv=QT_PLUGIN_PATH --setenv=QML_IMPORT_PATH "
-                              f"-- {sb.path('home')}/.local/bin/{app}", r.stdout)
-                self.assertIn(f"wait until {app} has exited", r.stdout)
-            self.assertNotIn("setsid", r.stdout)
+            for name, app in (("waldrich-island", "waldrich-island"), ("waldrich-dock", "waldrichdock")):
+                steps = [r.stdout.find(t) for t in (f"systemctl --user stop {name}.service", f"-x {app}, and wait",
+                                                    f"systemctl --user start {name}.service")]
+                self.assertTrue(-1 < steps[0] < steps[1] < steps[2], r.stdout)
 
     def test_rebuild_fails_when_restart_fails(self):
         with Sandbox() as sb:
@@ -235,12 +269,13 @@ class InstallTest(unittest.TestCase):
             write(pgrep, '#!/usr/bin/env bash\nm=%s/seen\n'
                   '[[ ! -e $m ]] && { touch "$m"; exit 0; }\nexit 1\n' % sb.bin)
             os.chmod(pgrep, 0o755)
-            sb.stub("systemd-run", rc=1)
+            systemctl = os.path.join(sb.bin, "systemctl")
+            write(systemctl, '#!/usr/bin/env bash\n[[ $2 != start ]]\n')
+            os.chmod(systemctl, 0o755)
             write(sb.path("var/lib/waldrich/rebuild-stamp"), NEWER)
             write(sb.path("home/.local/state/waldrich/built-against"), VERSIONS)
             r = sb.run(SCRIPT, "--rebuild", env=env)
             self.assertEqual(r.returncode, 1, r.stderr)
-            self.assertEqual(len(sb.calls("systemd-run")), 1)
             last = sb.calls("notify-send")[-1]
             self.assertEqual(last[2], "Waldrich rebuild failed")
             self.assertIn("waldrich-island", last[3])
@@ -253,8 +288,8 @@ class InstallTest(unittest.TestCase):
             write(sb.path("home/.local/state/waldrich/built-against"), VERSIONS)
             r = sb.run(SCRIPT, "--rebuild", "--dry-run", env=env)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("--unit=waldrich-restart-waldrich-island ", r.stdout)
-            self.assertNotIn("waldrich-restart-waldrichdock", r.stdout)
+            self.assertIn("systemctl --user start waldrich-island.service", r.stdout)
+            self.assertNotIn("systemctl --user start waldrich-dock.service", r.stdout)
             uid = str(os.getuid())
             self.assertIn(f"pkill -u {uid} -x waldrich-island", r.stdout)
             self.assertNotIn("pkill -x", r.stdout)
@@ -383,6 +418,8 @@ class InstallTest(unittest.TestCase):
             r = sb.run(SCRIPT, "--remove", env=env)
             self.assertEqual(r.returncode, 1)
             self.assertIn("failed", r.stderr)
+            self.assertIn(["--user", "disable", "--now", "waldrich-shell.target", "waldrich-island.service",
+                           "waldrich-dock.service"], sb.calls("systemctl"))
             self.assertFalse(os.path.exists(envfile))
             self.assertFalse(os.path.exists(sb.path("home/.config/autostart/waldrich-island.desktop")))
 
