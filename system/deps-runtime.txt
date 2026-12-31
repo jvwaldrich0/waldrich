@@ -25,3 +25,7 @@ plasma-pa
 spectacle
 uv
 wireplumber
+# vitro (wallpapers: more picture formats, videos and their thumbnails)
+ffmpegthumbs
+qt6-imageformats
+qt6-multimedia
