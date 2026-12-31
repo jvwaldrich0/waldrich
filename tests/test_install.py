@@ -31,7 +31,7 @@ def fake_checkouts(sb, env):
     here = os.path.join(sb.tmp, "here")
     ok = "#!/usr/bin/env bash\nexit 0\n"
     names = ("calculator connect shot tasks keepass monitor images notepad markdown archive "
-             "clock calendar contacts logs cleaner convert store backup network games firewall").split()
+             "clock calendar contacts logs cleaner convert store backup network games firewall settings").split()
     paths = [os.path.join(here, f"waldrich-{a}", "install.sh") for a in names]
     paths.append(os.path.join(env["WALDRICH_PARENT"], "vitro", "install.sh"))
     for p in paths:
@@ -257,7 +257,7 @@ class InstallTest(unittest.TestCase):
             fake_ok = "#!/usr/bin/env bash\nexit 0\n"
             for app in ("calculator connect shot tasks keepass monitor images notepad markdown archive "
                         "clock calendar contacts logs cleaner convert store backup network games "
-                        "firewall").split():
+                        "firewall settings").split():
                 write(os.path.join(here, f"waldrich-{app}", "install.sh"), fake_ok)
                 os.chmod(os.path.join(here, f"waldrich-{app}", "install.sh"), 0o755)
             vitro = os.path.join(env["WALDRICH_PARENT"], "vitro", "install.sh")

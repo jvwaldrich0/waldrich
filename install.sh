@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Install, update, rebuild or remove all of Waldrich for the current user.
-#   install.sh            install or update the 21 apps, the island, the dock and the Vitro theme
+#   install.sh            install or update the 22 apps, the island, the dock and the Vitro theme
 #   install.sh --update   git pull the superproject, its submodules and the siblings, then the same
 #   install.sh --rebuild  rebuild when KDE or Qt changed since the last build (the user unit runs this)
 #   install.sh --system   the root part: packages, Disks, engines, pacman hooks, rollback
@@ -21,7 +21,7 @@ state=$HOME/.local/state/waldrich
 github=https://github.com/jvwaldrich0
 
 apps=(calculator connect shot tasks keepass monitor images notepad markdown archive clock
-      calendar contacts logs cleaner convert store backup network games firewall)
+      calendar contacts logs cleaner convert store backup network games firewall settings)
 engines=(store cleaner firewall)
 siblings=(waldrich-island waldrich-dock vitro)
 hooks=(10-waldrich-checkpoint 90-waldrich-rebuild 95-waldrich-paccache)
