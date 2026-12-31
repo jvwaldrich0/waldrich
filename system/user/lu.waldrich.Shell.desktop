@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Island and Dock
+Comment=Settings of the island and the dock
+Exec=@BIN@/waldrich-island --settings
+Icon=waldrichdock
+Terminal=false
+Categories=Settings;
+Keywords=Waldrich;panel;notch;
+Actions=Dock;Restart;
+
+[Desktop Action Dock]
+Name=Dock settings
+Exec=@BIN@/waldrichdock
+
+[Desktop Action Restart]
+Name=Restart both
+Exec=systemctl --user restart waldrich-shell.target

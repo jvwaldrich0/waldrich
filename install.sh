@@ -25,8 +25,8 @@ apps=(calculator connect shot tasks keepass monitor images notepad markdown arch
 engines=(store cleaner firewall)
 siblings=(waldrich-island waldrich-dock vitro)
 hooks=(10-waldrich-checkpoint 90-waldrich-rebuild 95-waldrich-paccache)
-units=(waldrich-rebuild.path waldrich-rebuild.service)
-autostarts=(waldrich-island.desktop lu.waldrich.dock.desktop)
+units=(waldrich-rebuild.path waldrich-rebuild.service waldrich-shell.target)
+shell=(waldrich-island waldrich-dock) # their services, which the two repos install
 versions_of=(qt6-base kwin plasma-workspace kcoreaddons)
 
 mode=install dry=0
@@ -157,15 +157,43 @@ install_units() {
     soft systemctl --user enable waldrich-rebuild.service
 }
 
-install_autostart() { # copies the entries the island and the dock installed, never over a file that exists
-    local name src dest
-    for name in "${autostarts[@]}"; do
-        src=$HOME/.local/share/applications/$name dest=$HOME/.config/autostart/$name
-        if ((dry)); then echo "install -Dm644 $src $dest (only if missing)"; continue; fi
-        if [[ -e $dest ]]; then continue; fi
-        if [[ -f $src ]]; then install -Dm644 "$src" "$dest"
-        else echo "note: $src is missing, so there is no autostart entry for $name" >&2; fi
+autostart_of() { # the autostart entry the island or the dock had before it had a service
+    case $1 in waldrich-island) echo waldrich-island.desktop ;; *) echo lu.waldrich.dock.desktop ;; esac
+}
+binary_of() { case $1 in waldrich-dock) echo waldrichdock ;; *) echo "$1" ;; esac; }
+enabled() { [[ -L $HOME/.config/systemd/user/graphical-session.target.wants/$1.service ]]; }
+
+install_menu_entry() { # one entry for the pair; the two are built without theirs
+    local dest=$HOME/.local/share/applications/lu.waldrich.Shell.desktop
+    if ((dry)); then echo "write $dest"; return; fi
+    mkdir -p "$(dirname "$dest")"
+    sed "s|@BIN@|$HOME/.local/bin|" "$self/system/user/lu.waldrich.Shell.desktop" > "$dest"
+}
+
+# Start the island and the dock with the session through their services. The first time everybody gets
+# them, as with the autostart entries before; after that, who turned one off keeps it off.
+enable_shell() {
+    local name entry moved=$state/shell-services
+    if ((dry)); then
+        echo "systemctl --user enable waldrich-shell.target ${shell[*]/%/.service} (once), and remove their autostart entries"
+        return
+    fi
+    if ! systemctl --user is-active --quiet graphical-session.target; then
+        echo "note: no graphical session was found, so the island and the dock are not set to start with it. Run install.sh again from Plasma." >&2
+        return
+    fi
+    soft systemctl --user daemon-reload
+    soft systemctl --user enable waldrich-shell.target
+    for name in "${shell[@]}"; do
+        entry=$HOME/.config/autostart/$(autostart_of "$name")
+        # an entry is there after the first time when the setting was turned on in a session without systemd
+        if [[ -e $moved && ! -e $entry ]]; then continue; fi
+        if [[ -e $entry ]] && grep -qiE '^(Hidden=true|X-GNOME-Autostart-enabled=false)' "$entry"; then continue; fi
+        if systemctl --user enable "$name.service"; then rm -f "$entry"
+        else echo "warning: $name.service could not be enabled" >&2; fi
     done
+    mkdir -p "$state"
+    touch "$moved"
 }
 
 # plugin and QML paths for children that run before the next login (the theme check, the restarts)
@@ -217,12 +245,12 @@ build_apps() {
     done
 }
 
-build_island() { step waldrich-island; cmake_build "$parent/waldrich-island"; }
+build_island() { step waldrich-island; cmake_build "$parent/waldrich-island" -DMENU_ENTRY=OFF; }
 
 build_dock() {
     step waldrich-dock
     cmake_build "$parent/waldrich-dock" -DKDE_INSTALL_QTPLUGINDIR=lib/plugins \
-        -DKDE_INSTALL_PLUGINDIR=lib/plugins -DKDE_INSTALL_QMLDIR=lib/qml -DBUILD_TESTING=OFF
+        -DKDE_INSTALL_PLUGINDIR=lib/plugins -DKDE_INSTALL_QMLDIR=lib/qml -DBUILD_TESTING=OFF -DMENU_ENTRY=OFF
 }
 
 build_theme() { # its install.sh refuses unless QT_PLUGIN_PATH has ~/.local/lib/plugins
@@ -248,7 +276,8 @@ do_install() {
     ensure_siblings
     setup_user
     build_all
-    install_autostart
+    install_menu_entry
+    enable_shell
 }
 
 do_update() {
@@ -271,30 +300,27 @@ do_update() {
     exec "$self/install.sh"
 }
 
-# restart_apps <name...>: stop them, wait for them to go, start them again outside this service's
-# cgroup (the oneshot unit kills its children when it ends). Failures go to restart_failed.
-restart_apps() {
-    local p i
-    local env=(--setenv=QT_PLUGIN_PATH --setenv=QML_IMPORT_PATH) # bare form: copy the value from here
+# restart_shell <name...>: stop them, also one that was started by hand, wait for them to go, and start
+# their services. Failures go to restart_failed.
+restart_shell() {
+    local name p i
     restart_failed=()
-    for p in "$@"; do soft pkill -u "$(id -u)" -x "$p"; done
-    for p in "$@"; do
-        if ((dry)); then echo "wait until $p has exited (5 s at most)"; continue; fi
+    # the session may be older than ~/.config/plasma-workspace/env/waldrich.sh
+    soft systemctl --user import-environment QT_PLUGIN_PATH QML_IMPORT_PATH
+    soft systemctl --user daemon-reload
+    for name in "$@"; do soft systemctl --user stop "$name.service"; done
+    for name in "$@"; do
+        p=$(binary_of "$name")
+        if ((dry)); then echo "pkill -u $(id -u) -x $p, and wait until it has exited (5 s at most)"; continue; fi
+        pkill -u "$(id -u)" -x "$p" || true
         for ((i = 0; i < 50; i++)); do pgrep -u "$(id -u)" -x "$p" > /dev/null || break; sleep 0.1; done
     done
-    for p in "$@"; do
-        if ((dry)); then
-            echo "systemd-run --user --collect --unit=waldrich-restart-$p -p PartOf=graphical-session.target ${env[*]} -- $HOME/.local/bin/$p"
-        elif pgrep -u "$(id -u)" -x "$p" > /dev/null; then restart_failed+=("$p") # still alive: no second copy
-        elif ! systemd-run --user --collect --unit="waldrich-restart-$p" -p PartOf=graphical-session.target "${env[@]}" -- "$HOME/.local/bin/$p" > /dev/null; then
-            restart_failed+=("$p")
-        fi
+    for name in "$@"; do
+        if ((dry)); then echo "systemctl --user start $name.service"
+        elif pgrep -u "$(id -u)" -x "$(binary_of "$name")" > /dev/null; then restart_failed+=("$name") # still alive: no second copy
+        elif ! systemctl --user start "$name.service"; then restart_failed+=("$name"); fi
     done
     ((${#restart_failed[@]} == 0))
-}
-
-autostart_of() { # the autostart entry of a restartable app
-    case $1 in waldrich-island) echo waldrich-island.desktop ;; *) echo lu.waldrich.dock.desktop ;; esac
 }
 
 do_rebuild() {
@@ -316,14 +342,14 @@ do_rebuild() {
         notify "Waldrich rebuild failed" "${repo:-setup} — see $log"
         return 1
     fi
-    # decided after the build: an app that started meanwhile, or has an autostart entry, comes back
-    for p in waldrich-island waldrichdock; do
-        if pgrep -u "$(id -u)" -x "$p" > /dev/null || [[ -e $HOME/.config/autostart/$(autostart_of "$p") ]]; then
+    # decided after the build: one that started meanwhile, or starts with the session, comes back
+    for p in "${shell[@]}"; do
+        if pgrep -u "$(id -u)" -x "$(binary_of "$p")" > /dev/null || enabled "$p" || [[ -e $HOME/.config/autostart/$(autostart_of "$p") ]]; then
             running+=("$p")
         fi
     done
     export_paths
-    if ! restart_apps "${running[@]}"; then
+    if ! restart_shell "${running[@]}"; then
         echo "could not restart: ${restart_failed[*]}" >> "$log"
         notify "Waldrich rebuild failed" "could not restart ${restart_failed[*]} — see $log"
         return 1
@@ -352,6 +378,8 @@ attempt() { # attempt <command...>: a failure warns and is remembered, the remov
 
 do_remove() {
     local app dir name failed=0
+    # before their files go
+    soft systemctl --user disable --now waldrich-shell.target "${shell[@]/%/.service}"
     for app in "${apps[@]}"; do
         if [[ ! -d $here/waldrich-$app ]] && ((!dry)); then echo "waldrich-$app is not checked out, skipped" >&2; continue; fi
         attempt in_dir "$here/waldrich-$app" ./install.sh --remove
@@ -371,7 +399,8 @@ do_remove() {
     for name in "${units[@]}"; do attempt run rm -f "$HOME/.config/systemd/user/$name"; done
     soft systemctl --user daemon-reload
     attempt run rm -f "$HOME/.config/plasma-workspace/env/waldrich.sh" "$HOME/.local/share/waldrich/install-path"
-    for name in "${autostarts[@]}"; do attempt run rm -f "$HOME/.config/autostart/$name"; done
+    for name in "${shell[@]}"; do attempt run rm -f "$HOME/.config/autostart/$(autostart_of "$name")"; done
+    attempt run rm -f "$HOME/.local/share/applications/lu.waldrich.Shell.desktop" "$state/shell-services"
     return "$failed"
 }
 
@@ -392,7 +421,7 @@ main() {
         rebuild) do_rebuild ;;
         system) do_system ;;
         remove) ((dry)) || trap disks_note EXIT; do_remove; ((!dry)) || disks_note ;;
-        setup-only) setup_user; install_autostart ;;
+        setup-only) setup_user; install_menu_entry; enable_shell ;;
     esac
 }
 main "$@"
