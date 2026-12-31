@@ -58,10 +58,12 @@ jansson
 libarchive
 libevdev
 libical
+libpng
 libpsl
 libpulse
 libqalculate
 libsecret
+libwebp
 libxcb
 libyaml
 md4c
