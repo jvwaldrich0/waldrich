@@ -17,6 +17,8 @@ poppler
 polkit
 # waldrich-dock
 plasma-desktop
+# waldrich-settings (the groups of its pages)
+systemsettings
 # waldrich-island
 bluez-utils
 networkmanager

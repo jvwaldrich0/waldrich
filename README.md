@@ -31,6 +31,7 @@ The apps:
 | [Store](https://github.com/jvwaldrich0/waldrich-store) | Apps, packages, Flatpaks, firmware and updates for Arch Linux, with everything that will change shown before |
 | [Backup](https://github.com/jvwaldrich0/waldrich-backup) | Encrypted backups with restic, and restoring that shows first what it will change |
 | [Network](https://github.com/jvwaldrich0/waldrich-network) | Which programs use the network, which ports are open and which devices are there, without root |
+| [Settings](https://github.com/jvwaldrich0/waldrich-settings) | Everything that can be set on the computer: what you need every day in front, the rest of Plasma under Advanced |
 | [Games](https://github.com/jvwaldrich0/waldrich-games) | Your games from Steam, Heroic, Lutris, Bottles and the menu in one window, with their time, and quiet while you play |
 | [Firewall](https://github.com/jvwaldrich0/waldrich-firewall) | Who in the network gets to your computer. Every change goes back by itself unless you keep it |
 | [vitro-themes](https://github.com/jvwaldrich0/vitro-themes) | The same glass for Orca, VSCode, Zed, Konsole, Warp, Obsidian, qBittorrent, VLC, OpenCode, PdfCraft, WordCraft, DeckCraft and GridCraft |

@@ -76,3 +76,7 @@
 [submodule "waldrich-firewall"]
 	path = waldrich-firewall
 	url = https://github.com/jvwaldrich0/waldrich-firewall
+[submodule "waldrich-settings"]
+	path = waldrich-settings
+	url = https://github.com/jvwaldrich0/waldrich-settings.git
+	branch = main
